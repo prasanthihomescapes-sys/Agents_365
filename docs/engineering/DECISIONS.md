@@ -22,3 +22,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-012 | 2026-11-28 | Host-owned synthetic-only broker, scoped provider key and quota | Live demo without worker secrets or private transcript egress | Candidate; independent review and provider verification pending |
 
 | ADR-013 | 2026-11-28 | LiteLLM SDK first; optional separate proxy; exact version pin and provenance review | Provider independence and supply-chain containment | Owner approved architecture; release pending |
+
+| ADR-014 | 2026-11-28 | Verified Google identity, privately configured admin and broker-enforced one-use grant; guest deterministic only | Security as code and no public key exposure | Owner approved direction; candidate, deployment pending |

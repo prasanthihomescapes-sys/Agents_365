@@ -10,6 +10,7 @@ import threading
 from urllib.parse import urlsplit
 import re
 from evals.meeting import GOLDEN_TRANSCRIPT
+from access_policy import POLICY,Denied
 
 class BrokerUnavailable(RuntimeError): pass
 
@@ -81,6 +82,8 @@ def broker(payload,agent):
         raise BrokerUnavailable("Only the exact fictional meeting may use remote inference")
     cfg=config()
     if not cfg:raise BrokerUnavailable("Live inference not configured")
+    try: grant=POLICY.claim()
+    except Denied as exc: raise BrokerUnavailable("Live approval required") from exc
     token=secrets.token_urlsafe(32)
     active=threading.Event();active.set()
     lock=threading.Lock()
@@ -98,7 +101,7 @@ def broker(payload,agent):
             except (OSError,TimeoutError):pass
         def do_POST(self):
             nonlocal calls
-            if (not active.is_set() or self.path!="/infer" or
+            if (not active.is_set() or not POLICY.valid(grant) or self.path!="/infer" or
                 not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+token) or
                 self.headers.get("Content-Length","0")!="0" or self.headers.get("Transfer-Encoding")):
                 self.reply(403,{"error":"denied"});return
@@ -107,9 +110,9 @@ def broker(payload,agent):
                 calls+=1
             try:
                 reserve()
-                if not active.is_set():raise BrokerUnavailable("Closed")
+                if not active.is_set() or not POLICY.valid(grant):raise BrokerUnavailable("Closed")
                 value=provider_request(cfg)
-                if not active.is_set():raise BrokerUnavailable("Closed")
+                if not active.is_set() or not POLICY.valid(grant):raise BrokerUnavailable("Closed")
                 self.reply(200,{"content":value})
             except Exception:
                 self.reply(503,{"error":"inference unavailable"})

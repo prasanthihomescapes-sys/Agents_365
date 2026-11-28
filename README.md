@@ -25,3 +25,5 @@ The executive workflow uses LangChain LCEL for prompts, transport and structured
 - [Code index, dependency graphs and blast radius](docs/CODEINDEX.md)
 - [High-level design](docs/HLD.md)
 - [Main branch ruleset and import instructions](docs/engineering/RULESET_SETUP.md)
+
+- [Security as policy and login setup](docs/SECURITY.md) (candidate)

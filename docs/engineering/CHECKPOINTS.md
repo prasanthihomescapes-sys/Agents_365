@@ -17,3 +17,6 @@ Candidate fdb920c6983a5165c430436b3f43ffe9f7c7f21a. [Full PR CI](https://github.
 
 ## CP-008 — 2026-11-28T04:25:36Z
 INF-001 candidate 90843539c2b1ea52a9df427e7c83dd296fae01b9, [PR CI 46107387197](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46107387197): 10 meeting + 23 orchestrator tests and dashboard smoke passed. All four CI runs green. No live provider call or deployment. INF-002 requires new checks.
+
+## CP-009 — 2026-11-28
+INF-002 candidate bae1c91b73e2055ced14c3a6b1447547059c83fa: all four workflow runs completed successfully; [release CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46107643942). SEC-001 requires new checks. No merge or live provider verification.

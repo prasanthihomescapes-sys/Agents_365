@@ -6,6 +6,18 @@ from urllib.request import Request,urlopen
 from urllib.error import HTTPError
 from inference_broker import broker,BrokerUnavailable,config,provider_request,sdk_completion
 from evals.meeting import GOLDEN_TRANSCRIPT
+from access_policy import POLICY,Principal
+from contextlib import contextmanager
+import time
+
+@contextmanager
+def approved():
+    user=Principal("fictional-user","user@example.invalid",time.time()+600)
+    admin=Principal("fictional-admin","admin@example.invalid",time.time()+600)
+    with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":admin.email}):
+        rid=POLICY.request(user,"test-session")
+        POLICY.decide(admin,rid,True)
+        with POLICY.activate(user,"test-session",rid):yield
 
 class BrokerTests(unittest.TestCase):
     def payload(self):return {"demo":True,"live":True,"transcript":GOLDEN_TRANSCRIPT}
@@ -20,7 +32,7 @@ class BrokerTests(unittest.TestCase):
             with broker(self.payload(),"other"):pass
     def test_token_and_two_call_cap(self):
         with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.reserve"),patch("inference_broker.provider_request",return_value='{"items":[]}') as provider:
-            with broker(self.payload(),"executive-operations") as env:
+            with approved(), broker(self.payload(),"executive-operations") as env:
                 self.assertEqual(set(env),{"AGENTS365_BROKER_PORT","AGENTS365_BROKER_TOKEN"})
                 url="http://127.0.0.1:"+env["AGENTS365_BROKER_PORT"]+"/infer"
                 def call(token,body=b""):
@@ -47,7 +59,7 @@ class BrokerTests(unittest.TestCase):
                 payload={**self.payload(),"as_of":"2026-11-28"}
                 t=c.publish("business","fixture","live-1","executive.meeting",payload)
                 o=c.domains["business"]
-                o.run_one()
+                with approved():o.run_one()
                 row=o.get(t)
                 self.assertEqual(row["status"],"review",row["error"])
                 self.assertTrue(json.loads(row["evaluation"])["passed"])
@@ -90,3 +102,9 @@ class BrokerTests(unittest.TestCase):
                 self.assertEqual(sdk_completion(model="openrouter/openrouter/free",num_retries=0),"sentinel")
                 self.assertFalse(litellm.telemetry)
                 complete.assert_called_once_with(model="openrouter/openrouter/free",num_retries=0)
+
+    def test_payload_live_flag_without_approval_denied(self):
+        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request") as provider:
+            with self.assertRaises(BrokerUnavailable):
+                with broker(self.payload(),"executive-operations"):pass
+            provider.assert_not_called()

@@ -32,3 +32,6 @@ Optional synthetic-only inference broker, fixed free route or scoped LiteLLM ali
 
 ## INF-002 — 2026-11-28 (unreleased)
 Replace broker HTTP provider transport with pinned LiteLLM SDK, no implicit retries or fallback; add SDK import/transport and proxy policy tests. Record supply-chain risk and verification gate. Pending fresh CI and review.
+
+## SEC-001 — 2026-11-28 (unreleased)
+Login gate, guest deterministic mode, verified Google OIDC, super-admin queue, one-use revocable grants enforced at inference broker, secret exclusion, output text sanitization, negative tests and security architecture. Fresh CI and real authentication/provider smoke pending.

@@ -30,7 +30,7 @@ def preflight():
         if path.suffix==".py":
             compile(path.read_bytes(),str(path),"exec")
         # These artifact classes must never be versioned.
-        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name!=".env",
+        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name not in {".env","secrets.toml","agents365-auth.toml"} and not (path.name.startswith(".env.") and path.name!=".env.example"),
                 "Forbidden tracked artifact: "+rel)
     run([PY,"-m","pip","check"])
 
@@ -72,7 +72,12 @@ def dashboard():
     from streamlit.testing.v1 import AppTest
     a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
     require(not a.exception,"Dashboard initial rendering failed")
-    a.button[0].click().run()
+    require(any(b.key=="guest_login" for b in a.button),"Login gate missing")
+    require(not any(b.key in ("run_fixture","run_live") for b in a.button),"Demo available before login")
+    a.button(key="guest_login").click().run()
+    require(not a.exception,"Test login failed")
+    require(not any(b.key in ("run_live","request_live") for b in a.button),"Guest has live access")
+    a.button(key="run_fixture").click().run()
     require(not a.exception,"Dashboard interaction failed")
     values={m.label:m.value for m in a.metric}
     require(str(values.get("Evaluated drafts"))=="6",f"Dashboard expected six drafts: {values}")

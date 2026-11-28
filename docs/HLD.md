@@ -60,3 +60,6 @@ Optional fixed-fictional remote inference: adapter → host-owned loopback capab
 
 ## INF-002 LiteLLM-first transport
 The host broker now invokes the pinned LiteLLM Python SDK, with OpenRouter free or scoped existing LiteLLM proxy; no additional service required for demo. Provider quotas and package integrity are release gates. Private local Ollama remains separate. See INFERENCE_SETUP.md.
+
+## SEC-001 security policy boundary
+Visitor → guest deterministic only OR verified Google OIDC → subject/session-bound request → super-admin approval → single-use host-side grant → broker checks → LiteLLM. See [security policy](SECURITY.md). Process-local approvals fail closed on restart; durable audit and OS isolation pending.
