@@ -1,0 +1,57 @@
+# Adaptive Orchestrator — v0.1
+
+Client-owned control plane for Agents_365. Every managed execution is contract-validated, queued, evaluated, recorded and reviewed. This is an initial implementation, not a hardened production platform.
+
+## Quick start
+From the repository root:
+```sh
+python -m venv .venv
+# Activate the environment for your OS
+pip install -r orchestrator/requirements.txt
+cd orchestrator
+python cli.py --client client-a --db ./private/client-a.db submit --demo --idempotency-key first-demo
+python cli.py --client client-a --db ./private/client-a.db run
+python cli.py --client client-a --db ./private/client-a.db show 1
+python cli.py --client client-a --db ./private/client-a.db review 1 --owner local-owner --accept
+python cli.py --client client-a --db ./private/client-a.db metrics
+```
+Use the returned task ID rather than 1 in a nonempty database. Run worker instead of run for a continuous queue consumer. For local live inference, start Ollama on the same host and use submit --file <authorized-transcript> (omit --demo). The CLI assumes a trusted OS account; owner strings are audit labels, not authenticated identities.
+
+## DIY isolated container (fictional demo)
+```sh
+docker build -f orchestrator/Dockerfile -t agents365-orchestrator:0.1 .
+docker volume create agents365-client-a
+docker run --rm --network none -v agents365-client-a:/data agents365-orchestrator:0.1 --client client-a --db /data/state.db submit --demo --idempotency-key first-demo
+docker run --rm --network none -v agents365-client-a:/data agents365-orchestrator:0.1 --client client-a --db /data/state.db run
+docker run --rm --network none -v agents365-client-a:/data agents365-orchestrator:0.1 --client client-a --db /data/state.db show 1
+```
+Use a different container and volume per client. Do not mount host secrets or another client's volume. Use owner-controlled encrypted storage and restricted filesystem permissions. SQLite is not encrypted by this code. Docker example intentionally disables network and supports only the fictional demo. A local-model sidecar requires a separately designed authenticated network boundary.
+
+## Contract and evaluation
+Register trusted handlers with identity, version, task kinds, JSON schemas, rubric version, business success metric, effects and budgets. Only draft/read-local effects are admitted. Contract metadata is not an OS sandbox: handlers are trusted code, not arbitrary plugins. The current budget check detects overruns after handler return, rather than preempting execution; implement subprocess isolation and hard timeouts before untrusted workloads. Queue processing is at-least-once, with idempotent submission and lease fencing on result writes. No external side effects allowed. Memory has namespaced keys, explicit owner and bounded TTL; expiration blocks reads but does not erase stored bytes. Task payloads and outputs are persisted locally and need a retention/deletion policy before real customer rollout.
+
+## Crystallization
+Single eligible agent: static deterministic route immediately. Multiple eligible agents: optional injected planner selects a registered eligible identity using metadata only; no live LLM planner is wired yet. Route signature includes task kind, policy and candidate contracts. Rules reuse routing choices, never another task's output. Five distinct owner-reviewed inference outcomes are required for a candidate; three later disjoint accepted outcomes matching its route are required for promotion. An owner explicitly promotes. Failure or rejection revokes the active rule; subsequent tasks return to inference. These small counts demonstrate mechanics, not statistically credible production validation. Tests simulate the planner. No automatic code editing or policy escalation. The initial signature deliberately ignores business context; real use requires typed context features, representative holdouts, risk-specific thresholds and independent outcome evaluation.
+
+## Next releases
+- Authenticated onboarding, signed contracts, enforced process/tool boundaries, hard timeouts, encrypted storage, retention and access control.
+- Local inference routing adapter, token/cost metrics, model/prompt provenance, robust shadow/counterfactual evaluation, drift detection and rollback.
+- Workflow DAGs, LangGraph checkpoint integration, controlled knowledge retrieval, outcome telemetry and dashboards.
+- Migrate the existing direct demo and CLI to managed invocation; until then only orchestrator CLI invocations are governed.
+- Scale-out queue and database, versioned deployment manifests and client-specific setup wizard.
+
+```mermaid
+flowchart TD
+ A[Client task] --> B[Contract and queue]
+ B --> C{Eligible route}
+ C -->|Active rule| D[Deterministic dispatch]
+ C -->|Multiple candidates| E[Constrained planner]
+ C -->|Single candidate| D
+ E --> F[Registered handler]
+ D --> F
+ F --> G[Rubric validation]
+ G --> H[Owner review]
+ H --> I[Outcome ledger]
+ I --> J[Candidate and holdout]
+ J -->|Owner approval| D
+```
