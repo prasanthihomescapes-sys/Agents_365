@@ -62,3 +62,6 @@ Database-enforced authorization transition and reservation functions, runtime di
 
 ## SEC-004B — 2026-11-28 (unreleased)
 Separate approval credential and SQL session identity guard, operator CLI, external decision sync and hosted broker gate. Fresh CI and independent review required.
+
+## REL-002A — 2026-11-29 (unreleased)
+Explicit frontend projection, generic error handling, no administrative queue or raw backend JSON, abrupt subprocess crash, concurrent submission and bounded recovery regressions. Fresh CI and independent review pending.
