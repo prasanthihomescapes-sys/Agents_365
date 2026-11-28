@@ -23,3 +23,6 @@ Run 46105380590 passed all stages, but the runner forced Node20-targeted actions
 
 ## KB-008 — 2026-11-28 — required-check ambiguity
 At fdb920c, GitHub check-runs reports four checks named test, app github-actions ID 15368. Meeting workflow was path-filtered. Two required checks with shared names or skipped workflows can produce ambiguous/pending merge status. DX-001 gives both stable unique job names and removes path filters. Verify check-runs on new head before activating ruleset.
+
+## KB-009 — 2026-11-28 — LiteLLM dependency risk
+Vendor disclosed compromised PyPI/Docker release 1.107.0 on 2026-10-21: https://docs.litellm.ai/blog/security-incident-oct-21-2026. Select exact published 1.111.0 (https://pypi.org/project/litellm/1.111.0/); provenance listed by PyPI but not independently verified here. Avoid floating versions and unreviewed production installation. Full hash lock, attestation review, isolation and credential scope remain release work. No affected version installed by this change.

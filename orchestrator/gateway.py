@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from inference_broker import broker
 
 class AdapterStopped(RuntimeError): pass
 class AdapterTimeout(RuntimeError): pass
@@ -22,7 +23,8 @@ class ProcessAdapter:
         script=Path(__file__).resolve().with_name("worker_entry.py")
         env={k:os.environ[k] for k in ("PATH","SYSTEMROOT","WINDIR","LANG","LC_ALL") if k in os.environ}
         env.update(PYTHONNOUSERSITE="1",PYTHONDONTWRITEBYTECODE="1")
-        with tempfile.TemporaryDirectory(prefix="agents365-worker-") as d:
+        with broker(payload,self.name) as capability, tempfile.TemporaryDirectory(prefix="agents365-worker-") as d:
+            env.update(capability)
             env["HOME"]=d
             env["TMPDIR"]=d
             with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:

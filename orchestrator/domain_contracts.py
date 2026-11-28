@@ -20,6 +20,7 @@ SPECS={
  "business-growth":("business","growth.pipeline",obj({"leads":arr(obj({"id":ID,"stage":{"enum":["open","won","lost"]},"followup_due":B}))}),obj({"leads":I,"won":I,"conversion_bps":I,"followup_ids":arr(ID)})),
  "business-operations":("business","operations.variance",obj({"currency":CUR,"projects":arr(obj({"id":ID,"planned_days":I,"actual_days":I,"planned_cost_minor":I,"actual_cost_minor":I}))}),obj({"currency":CUR,"variances":arr(obj({"id":ID,"schedule_days":N,"cost_minor":N}))})),
 }
+SPECS["executive-operations"][2]["properties"]["live"]=B  # Optional explicit remote synthetic mode
 EDITIONS={"personal":("life-management","personal-finance","learning-growth"),
 "executive":("life-management","personal-finance","learning-growth","executive-operations"),
 "business":("executive-operations","business-growth","business-operations"),

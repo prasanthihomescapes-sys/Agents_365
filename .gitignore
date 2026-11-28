@@ -13,3 +13,6 @@ __pycache__/
 *.pfx
 private/
 release-evidence*.json
+
+.streamlit/secrets.toml
+agents365-auth.toml

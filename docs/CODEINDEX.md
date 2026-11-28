@@ -12,6 +12,8 @@ flowchart TD
     LEG["cli.py · app.py · public_demo.py"]
   end
   UI --> SB["signal_bus.py"]
+  UI --> POL["access_policy.py: verified identity and grants"]
+  POL --> IB
   CL --> SB
   SB --> DC["domain_contracts.py"]
   SB --> CORE["core.py"]
@@ -31,6 +33,9 @@ flowchart TD
   CH --> LC["LangChain Core"]
   A --> LG["LangGraph"]
   CH --> M["Fixture or local Ollama"]
+  CH --> IB["inference_broker.py via loopback capability"]
+  GW --> IB
+  IB --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
   EV --> ME["evals/meeting.py"]
   EV --> EW["evals/workers.py"]
   UI --> GOLD["evals/golden_domains.py"]
@@ -162,3 +167,18 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 
 ## Maintenance rule
 Update this inventory and dependency/blast-radius map whenever adding, moving or changing a module's responsibility. Inspect the complete diff, record ADR and checkpoints and rerun all required checks. The map is not proof of runtime security.
+
+## INF-001 candidate additions
+- `orchestrator/inference_broker.py`: host-owned synthetic-only inference; shared host/process budget and provider availability are residual blast radius. Worker gets temporary loopback token, not provider key.
+- `orchestrator/tests/test_inference_broker.py`: mocked provider quota and access denial tests.
+- `docs/INFERENCE_SETUP.md`: opt-in secrets, provider quotas and live verification.
+
+## INF-002 impact
+SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and host inference broker can affect builds and host credentials; release review must inspect provenance, transitive inventory, quota and provider policy. No new source files. Existing broker tests cover SDK invocation and provider selection without network inference.
+
+## SEC-001 additions and blast radius
+- `.streamlit/config.toml`: secret search, CORS/XSRF, error redaction.
+- `orchestrator/access_policy.py`: host-side principal, super-admin and approval policy, one-use grant lifecycle; shared host/identity blast radius, fail closed on restart.
+- `orchestrator/tests/test_access_policy.py`: spoofing, non-admin denial, session binding, replay, expiry, revoke and restart tests.
+- `docs/SECURITY.md`: policy, threat model, private setup and residual risks.
+- Broker now requires host policy grant in addition to fixture, provider and quota gates. UI is not the authority. Secret paths excluded from Git and release preflight. No new external service.

@@ -22,6 +22,7 @@ class State(TypedDict, total=False):
     transcript: str
     model: str
     demo: bool
+    live: bool
     items: list
     accepted: list
     issues: list
@@ -36,11 +37,13 @@ def extract(state: State):
         raise ValueError('Enter 1–24,000 characters of authorized transcript.')
     attempts = state.get('attempts',0)+1
     demo=state.get('demo',False)
+    live=state.get('live',False)
+    if live and not demo: raise ValueError('Live broker is fictional-only')
     if demo and transcript != SAMPLE:
         raise ValueError('Demo mode supports only the included example. Use Ollama for other transcripts.')
     try:
         items=extract_items(transcript,state.get('issues',[]),SCHEMA,state.get('model','qwen2.5:3b'),
-                            fixture=SAMPLE_ITEMS if demo else None)
+                            fixture=SAMPLE_ITEMS if demo and not live else None, live=live)
         return {'items':items,'attempts':attempts}
     except (ValueError,KeyError,TypeError,OutputParserException):
         return {'items':[None], 'attempts':attempts}

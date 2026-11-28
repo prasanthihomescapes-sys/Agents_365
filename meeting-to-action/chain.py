@@ -4,6 +4,7 @@ The public fixture uses deterministic transport; local inference uses Ollama onl
 No external action tools or remote model credentials.
 """
 import json
+import os
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import URLError
 from langchain_core.prompts import ChatPromptTemplate
@@ -50,8 +51,24 @@ def strict_json(raw):
 def build_chain(transport):
     return PROMPT | RunnableLambda(transport) | RunnableLambda(strict_json) | JsonOutputParser()
 
-def extract_items(transcript, feedback, schema, model, fixture=None):
-    if fixture is None:
+def broker_transport(_prompt_value):
+    # Only the host-owned broker can choose the fixed synthetic prompt and provider.
+    port=int(os.environ["AGENTS365_BROKER_PORT"])
+    if not 1<=port<=65535:raise ValueError("Invalid broker port")
+    req=Request(f"http://127.0.0.1:{port}/infer",data=b"",
+        headers={"Authorization":"Bearer "+os.environ["AGENTS365_BROKER_TOKEN"]})
+    try:
+        with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=20) as response:
+            raw=response.read(130001)
+        if len(raw)>130000:raise ValueError("Broker response limit")
+        return json.loads(raw)["content"]
+    except (URLError,TimeoutError,KeyError) as exc:
+        raise RuntimeError("Guarded live inference unavailable") from exc
+
+def extract_items(transcript, feedback, schema, model, fixture=None, live=False):
+    if live:
+        transport=broker_transport
+    elif fixture is None:
         transport=lambda pv: local_transport(pv,model,schema)
     else:
         transport=lambda pv: json.dumps({"items":fixture})
