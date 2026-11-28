@@ -34,3 +34,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-018 | 2026-11-28 | Bound public execution before DB/workers/grant activation; cache only immutable fixed fictional passed results; live always uncached | Limit demo resource use without weakening authorization, consuming grants on overload or sharing mutable/private output | SEC-003 candidate; process-local only, edge/OS/distributed protection and independent review outstanding |
 
 | ADR-020 | 2026-11-28 | Conservative extractive meeting evidence and independent exact draft contract | F-01/F-12/AUD-08 | Candidate; semantic review remains mandatory |
+
+| ADR-022 | 2026-11-29 | Bind outputs to immutable attempt and recursively current parent evidence | AUD-06 | Candidate; explicit reissue, no silent reuse |

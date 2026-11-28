@@ -219,3 +219,6 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 
 ## INT-001A
 `meeting-to-action/chain.py` strict parsing; `agent.py` complete-line verification; `orchestrator/evals/meeting.py` independent evidence and draft checks; executive contract/rubric versions updated; see `docs/MEETING_EVIDENCE.md`.
+
+## INT-001B
+`build_identity.py` source/dependency fingerprint; `core.py` immutable attempt/dependency records and current evidence check; `workflow.py` parent-linked progression; `demo_service.py` version-aware controls; `tests/test_lineage.py` regression.

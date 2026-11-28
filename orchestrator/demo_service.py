@@ -12,11 +12,12 @@ from evals.golden_domains import CASES
 from inference_broker import enabled as live_enabled
 from resource_policy import Admission, FixtureCache
 from signal_bus import Client
+from build_identity import build_identity
 
 # Snapshot fixed inputs and controls as immutable values for this code deployment.
 # There is deliberately no user-payload, provider, model or cache-key parameter.
 _FIXTURES = json.dumps(CASES, sort_keys=True, allow_nan=False)
-_VERSION = hashlib.sha256(_FIXTURES.encode()).hexdigest()
+_VERSION = hashlib.sha256((_FIXTURES+build_identity()).encode()).hexdigest()
 _EDITIONS = MappingProxyType({k: tuple(v) for k, v in EDITIONS.items()})
 
 
@@ -32,7 +33,9 @@ def _execute(edition, disabled, live):
                     payload = {**payload, "live": True}
                 owner = client.domains[domain]
                 if name in disabled:
-                    owner.set_adapter(name + "@1", False, "demo-owner", "sandbox simulation")
+                    identities=[identity for identity,(contract,_,_) in owner.registry.entries.items() if contract.name==name]
+                    if len(identities)!=1:raise ValueError("Ambiguous demo adapter version")
+                    owner.set_adapter(identities[0], False, "demo-owner", "sandbox simulation")
                 task = client.publish(domain, "fixture", str(uuid4()), kind, payload)
                 owner.run_one()
                 row = owner.get(task)

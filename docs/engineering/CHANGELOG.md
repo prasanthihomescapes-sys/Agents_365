@@ -59,3 +59,6 @@ CI evidence and independent qualifying review required.
 
 ## INT-001A — 2026-11-28 (unreleased)
 Address F-01/F-12/AUD-08 with strict JSON/item validation, complete-line lexical grounding, duplicate detection and independent draft comparison. Fresh CI/review required.
+
+## INT-001B — 2026-11-29 (unreleased)
+Immutable build/contract/rubric/generation and output lineage, parent evidence linkage and stale rejection, version-aware demo controls. Fresh CI/review required.
