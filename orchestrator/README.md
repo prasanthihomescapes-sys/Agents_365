@@ -67,3 +67,34 @@ All five registered application agents run through a subprocess adapter with a s
 Run `python cli.py --client client-a --db ./private/client-a.db adapters` to list versions. Disable one agent using `adapter-control risk-deadline@1 --no-enabled --owner local-owner --reason incident` with the same client/db arguments. Use --enabled to explicitly restore eligibility. Blocked tasks are not automatically replayed. Review and recovery of old outputs after re-enable require generation-aware lineage checks, which are not complete yet.
 
 After accepting a meeting task, run `advance <meeting-task-id> --as-of 2026-01-02` with the same CLI prefix; run queued tasks and review outputs, then repeat advance. Ledger deduplicates exact commitments; risk flags explicit ISO dates and unresolved relative dates; follow-up prepares structured drafts with null recipients; briefing consolidates counts and explicitly lists missing optional branches. Mandatory meeting/ledger failures stop their dependent workflow; optional branch failures permit a partial briefing. No agents communicate directly. This is owner-driven progression, not an autonomous DAG scheduler. Branch provenance, occurrence-aware dedup, signed golden release gates, actual tool-level authorization, reactivation approvals and full rollback remain next milestones. CI regression tests added; results not yet verified.
+
+## Six-agent edition architecture (v0.4; recommended entry point)
+
+Use client_cli.py (not the legacy cli.py) for the six-agent system. Executive Operations consolidates the five prior meeting workflows inside one adapter. The legacy registry and direct local meeting demo are retained for regression/compatibility only; they are not part of the six-agent edition registry and must not be exposed as managed production interfaces.
+
+### Run a client locally
+
+From orchestrator/ after installing requirements:
+```sh
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise sample life-management --occurrence demo-1
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise run personal
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise show personal 1
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise review personal 1 --owner local-owner --accept
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise status
+```
+Use the actual returned task ID. Publish authorized JSON using publish DOMAIN KIND --source SOURCE --occurrence ID --file FILE. Use recover to dispatch signals interrupted between ingress and queue submission. Source and owner labels are not authenticated. Signal identity is domain/source/occurrence/kind; changed content under the same signal identity is rejected. Distinct legitimate occurrences create distinct tasks. The same business occurrence across different source identifiers is not automatically deduplicated.
+
+### Docker fictional demo
+
+Build from repository root: docker build -f orchestrator/Dockerfile -t agents365-orchestrator:0.4 .
+Create a separate volume for each client and use --network none. Example:
+```sh
+docker volume create agents365-client-a-v4
+docker run --rm --network none -v agents365-client-a-v4:/data agents365-orchestrator:0.4 --root /data --client client-a --edition enterprise sample life-management --occurrence demo-1
+docker run --rm --network none -v agents365-client-a-v4:/data agents365-orchestrator:0.4 --root /data --client client-a --edition enterprise run personal
+```
+Personal, Executive, Business and Enterprise editions are static registry allowlists. Separate domain DBs enforce task routing and store separation at the application boundary; this is not authenticated RBAC or hostile-code OS isolation. One owner-local process can access both. Use separate OS identities/containers, private encrypted storage and a permission broker before processing customer data.
+
+Public dashboard: streamlit run streamlit_app.py from repository root. It executes fictional fixtures via adapters in temporary DBs, exposes edition selection and simulated kill switches, and accepts no private data. Real notifications, read-only connectors, actual travel planning, live financial sources, market research, durable private dashboard, automated cross-domain scheduling and signed independent eval release gates are pending. Executive internal stages are not yet separately observed by the policy gate; the whole adapter invocation is recorded. Independent rubric code and golden fixtures exist; independent deployment and complete prose verification remain pending.
+
+Tests: python -m unittest discover -s tests -v from orchestrator/. See tests/test_domains.py for six golden transactions, scope denial, distinct occurrences, adapter disable and stale-generation acceptance prevention. CI results must be verified separately.
