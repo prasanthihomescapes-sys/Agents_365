@@ -35,3 +35,6 @@ Replace broker HTTP provider transport with pinned LiteLLM SDK, no implicit retr
 
 ## SEC-001 — 2026-11-28 (unreleased)
 Login gate, guest deterministic mode, verified Google OIDC, super-admin queue, one-use revocable grants enforced at inference broker, secret exclusion, output text sanitization, negative tests and security architecture. Fresh CI and real authentication/provider smoke pending.
+
+## AUD-001 — 2026-11-28 (audit-only)
+Record static whole-codebase findings and sequenced remediation. Preserve green release heads. Owner authorization recorded; independent approval and actual deployment remain separate gates.

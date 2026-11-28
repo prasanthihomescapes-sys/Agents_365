@@ -20,3 +20,6 @@ INF-001 candidate 90843539c2b1ea52a9df427e7c83dd296fae01b9, [PR CI 46107387197](
 
 ## CP-009 — 2026-11-28
 INF-002 candidate bae1c91b73e2055ced14c3a6b1447547059c83fa: all four workflow runs completed successfully; [release CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46107643942). SEC-001 requires new checks. No merge or live provider verification.
+
+## CP-010 — 2026-11-28T04:38:41Z
+SEC-001 exact head 424d51091aa4cc7515374347279c97c440723021; [release gate 46108411041](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46108411041), 10 meeting + 33 orchestrator tests, all release stages passed; no warning/error annotations in inspected PR log. All four CI runs green. Owner authorizes proceeding; independent GitHub review remains outstanding. Live disabled pending security gates. AUD-001 on separate branch preserves candidate.
