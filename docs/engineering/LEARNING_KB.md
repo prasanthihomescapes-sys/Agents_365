@@ -17,3 +17,6 @@ A subprocess is not a hostile-code sandbox; domain DB separation is not authenti
 
 ## KB-006 — 2026-11-28T03:58:26Z — release workflow validation failure
 Evidence: [run 46105337474](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105337474) completed with failure and no jobs. Likely cause: runner.temp was referenced in job-level env, before the runner context exists. Correction: move path resolution into the release-validation step using RUNNER_TEMP (commit 10b4cea6ffccf9f300d5cd97b42b3b7961f4e694). [Corrected run](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105366620) was queued at inspection; success not asserted. Prevention: add workflow-specific validation (e.g. actionlint) to preflight in a later change and inspect run/job creation before interpreting status.
+
+## KB-007 — 2026-11-28T03:59:40Z — action runtime warning
+Run 46105380590 passed all stages, but the runner forced Node20-targeted actions to Node24. Verified upstream action.yml runtime declarations at pinned SHAs. Remediation: upgrade both workflows to explicit Node24-compatible actions, preserving validation requirements. Validate the new candidate and inspect warnings before closing this finding. Avoid silencing runtime warnings through environment flags.

@@ -17,3 +17,6 @@ Unreleased changes are not production releases. UTC timestamps are tied to Git c
 ## Earlier MVP — 2026-11-28
 - Meeting-to-Action, independent evaluator, queue/state, process adapters and experimental crystallization.
 - v0.3 integration regression: [failed run](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46104593113). See learning log.
+
+## RG-001 checkpoint — 2026-11-28T03:59:43Z
+Hardened CI verified green at 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d (24 tests, CLI/dashboard smoke). Follow-on maintenance: pin Node24-compatible checkout v5.0.0, setup-python v6.0.0 and upload-artifact v6.0.0 by full commit SHA in both workflows where applicable. New candidate requires fresh CI; no release claim.

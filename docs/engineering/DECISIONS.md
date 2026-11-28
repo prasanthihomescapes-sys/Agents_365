@@ -12,3 +12,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-006 | 2026-11-28 | Isolated adapters, per-agent kill switches, generation fencing | Contain failures | Partial implementation |
 | ADR-007 | 2026-11-28 | Branch-first engineering; no merge/deploy until evidence | Earlier CI failures reached main | Approved procedure; platform enforcement pending |
 | ADR-008 | 2026-11-28 | Signal occurrence IDs plus idempotent queue submission | Preserve legitimate recurrences | Implemented, cross-source reconciliation pending |
+
+| ADR-009 | 2026-11-28 | Pin verified Node24-compatible GitHub Actions to full commit SHAs | Reproducible CI and deprecation remediation | Implementation proposed; fresh CI required |

@@ -8,3 +8,6 @@
 | CP-004 | 2026-11-28T03:32:52Z | Render deploy dep-dc54m36i0phs73ccuasg, commit 4d9c598c5aaf5a2e4f4f0c2607d994d47792b5a9 | Original meeting demo reported live; not v0.4 |
 
 For each candidate record commit, run URL, test counts, dependency manifest, known limitations, approval, deploy ID, deployed SHA and rollback SHA. Never label pending as passed. CI artifact timestamps are authoritative; append records after inspection.
+
+## CP-005 — 2026-11-28T03:59:43Z
+[Run 46105380590](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105380590), exact SHA 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d. Job logs verified: 5 meeting tests + 19 orchestrator tests; preflight, CLI and interactive dashboard smoke passed; evidence artifact uploaded. Node20 deprecation warning remains. This is a branch checkpoint, not a production deployment.
