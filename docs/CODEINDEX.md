@@ -220,3 +220,8 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 ## SEC-004A additions
 - `orchestrator/sql/database_policy_v2.sql`: owner-only versioned database functions, direct-write revocation, truncate guards and pinned admin hash.
 - `docs/DATABASE_POLICY.md`: migration and remaining trust limits.
+
+## SEC-004B
+- `orchestrator/sql/separate_authority.sql`: role split and approval trigger.
+- `orchestrator/approval_operator.py`: trusted PC-only decision CLI.
+- `access_policy.py`, `security_audit.py`, `dashboard.py`: external decision refresh and hosted UI boundary.

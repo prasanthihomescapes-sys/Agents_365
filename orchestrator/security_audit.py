@@ -55,6 +55,28 @@ class AuditStore:
             sequence=(old["sequence"]+1) if old else 1
             db.execute("INSERT INTO security_events(grant_id,sequence,at,action,subject,session,actor,approver,expires,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (grant,sequence,stamp,action,subject,session,actor_hash,approver,expiry,VERSION))
+    def external_mode(self):
+        if not hasattr(self.ledger,"split_mode"):return False
+        with self.ledger.tx() as (db,c):
+            return self.ledger.split_mode(db)
+    def external_decision(self,row):
+        if not hasattr(self.ledger,"split_mode"):return None
+        with self.ledger.tx() as (db,c):
+            if not self.ledger.split_mode(db):return None
+            current=latest(db,row["id"])
+            if not current or current["subject"]!=subject_hash(row["subject"]) or current["session"]!=session_hash(row["session"]):
+                raise BudgetDenied("External decision identity mismatch")
+            if current["action"] in ("rejected","revoked","logout_revoked","expired","used"):
+                return ("revoked",None,None)
+            if current["action"]=="approved":
+                from datetime import datetime
+                import os
+                admin=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip()
+                if not admin or current["approver"]!=subject_hash(admin):
+                    raise BudgetDenied("External approver mismatch")
+                return ("approved",admin,datetime.fromisoformat(current["expires"]).timestamp())
+            if current["action"]=="requested":return ("pending",None,None)
+            raise BudgetDenied("External request already consumed")
     def claimed(self,row):
         with self.ledger.tx() as (db,c):
             try:

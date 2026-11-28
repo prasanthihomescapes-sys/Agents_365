@@ -45,6 +45,7 @@ def budget_for(cfg):
     ledger=configured()
     if hasattr(ledger,"require_hardened"):
         ledger.require_hardened(os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip())
+        ledger.require_split_authority()
     if not ledger.ready(route_name(cfg)):raise BudgetDenied("Financial policy disabled")
     with ledger.tx() as (db,c):
         db.execute("SELECT 1 FROM security_events LIMIT 1").fetchone()

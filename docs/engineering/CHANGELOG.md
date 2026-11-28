@@ -59,3 +59,6 @@ CI evidence and independent qualifying review required.
 
 ## SEC-004A — 2026-11-28 (unreleased)
 Database-enforced authorization transition and reservation functions, runtime direct-write revocation, version 2 and truncate guards. Fresh CI/review required; F-04 trust boundary only partially addressed, F-05 still open.
+
+## SEC-004B — 2026-11-28 (unreleased)
+Separate approval credential and SQL session identity guard, operator CLI, external decision sync and hosted broker gate. Fresh CI and independent review required.

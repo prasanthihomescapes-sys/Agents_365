@@ -118,3 +118,6 @@ and all deployment, provider, identity and resource-isolation release gates.
 
 ## CP-015 — 2026-11-28
 Dinnu251 reviewed PRs #1–#6; SEC-003 c9b7f2a passed 88 tests (release run 46136633540). PR #1 merged f15994f5185900f5debeabacfc7201913c9f51f9. PR #7 integrated head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 awaits new review and CI. SEC-004A separate candidate; no live or production database use.
+
+## CP-017 — 2026-11-28
+SEC-004A exact head 586e97dfa2b6621a5fc0d7785455901c17fbd88c: 89 tests, four successful CI runs (46165137157 inspected). INT-001A head 1e31bfb3fb2c2d2622e3b7f502b39b6f15bac6ea: 92 tests (46165245581 inspected). Both PRs ready and reviewer requested. Owner agreed Neon Free target. SEC-004B candidate; no real DB created or migrated.

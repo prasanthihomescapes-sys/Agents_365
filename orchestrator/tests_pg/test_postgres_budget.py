@@ -144,6 +144,57 @@ class PgTests(unittest.TestCase):
             self.runtime.reserve_authorized("g:1","g","s","admin","scoped-proxy","openai/fixture")
         with self.assertRaises(BudgetDenied):self.runtime.append_audit_event("g","approved",s,session,a,a,expiry)
         self.assertEqual(self.runtime.summary()["calls_reserved"],2)
+    def test_split_authority_runtime_cannot_decide(self):
+        import time
+        from unittest.mock import patch
+        from access_policy import AccessPolicy,Principal,Denied
+        from financial_policy import subject_hash
+        from security_audit import AuditStore
+        from approval_operator import ApprovalOperator
+        from psycopg.conninfo import make_conninfo
+        with psycopg.connect(ADMIN) as db:
+            db.execute("DO $test$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agents365_budget_approver') THEN CREATE ROLE agents365_budget_approver LOGIN PASSWORD 'ci-approver-only'; END IF; END; $test$")
+        approver_dsn=make_conninfo(RUNTIME,user="agents365_budget_approver",password="ci-approver-only")
+        self.admin.install_security_audit()
+        self.admin.install_database_policy("admin")
+        with self.assertRaises(BudgetDenied):self.runtime.require_split_authority()
+        self.admin.install_separate_authority()
+        self.runtime.require_split_authority()
+        self.admin.set_enabled(True)
+        operator=ApprovalOperator(PostgresLedger(approver_dsn,self.admin.identity,require_tls=False))
+        u=Principal("user","u@example.invalid",time.time()+600)
+        a=Principal("admin","a@example.invalid",time.time()+600)
+        policy=AccessPolicy(lambda:AuditStore(self.runtime))
+        with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":a.email,"AGENTS365_SUPER_ADMIN_SUB":a.subject}):
+            rid=policy.request(u,"session")
+            with self.assertRaises(Denied):policy.decide(a,rid,True)
+            self.assertEqual(policy.status(u,"session",rid),"pending")
+            with self.assertRaises(BudgetDenied):ApprovalOperator(self.runtime).decide(rid,subject_hash("user"),"approved")
+            self.assertEqual(operator.pending()[0]["grant_id"],rid)
+            with self.runtime.tx() as (db,c):
+                from datetime import datetime,timedelta
+                expiry=(datetime.fromisoformat(self.runtime.stamp(db))+timedelta(minutes=2)).isoformat(timespec="microseconds")
+            with self.assertRaises(BudgetDenied):
+                self.runtime.append_audit_event(rid,"approved",subject_hash("user"),subject_hash("session"),subject_hash("admin"),subject_hash("admin"),expiry)
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                with psycopg.connect(RUNTIME) as db:db.execute("SET ROLE agents365_budget_approver")
+            with self.assertRaises(BudgetDenied):operator.decide(rid,subject_hash("wrong"),"approved")
+            operator.decide(rid,subject_hash("user"),"approved")
+            self.assertEqual(policy.status(u,"session",rid),"approved")
+            with self.assertRaises(Denied):
+                with policy.activate(u,"other-session",rid):pass
+            with policy.activate(u,"session",rid):
+                policy.claim()
+                self.runtime.reserve_authorized(rid+":1",rid,"user","admin","scoped-proxy","openai/fixture")
+                with self.assertRaises(BudgetDenied):
+                    operator.ledger.reserve_authorized(rid+":2",rid,"user","admin","scoped-proxy","openai/fixture")
+                operator.decide(rid,subject_hash("user"),"revoked")
+                self.assertFalse(policy.valid(rid))
+                with self.assertRaises(BudgetDenied):
+                    self.runtime.reserve_authorized(rid+":2",rid,"user","admin","scoped-proxy","openai/fixture")
+            with self.assertRaises(Denied):
+                with policy.activate(u,"session",rid):pass
+        self.assertEqual(self.runtime.summary()["calls_reserved"],1)
     def test_user_grant_and_route(self):
         self.admin.set_enabled(True)
         for i in range(2):self.runtime.reserve("r"+str(i),"g","same","admin","scoped-proxy","fixture")
