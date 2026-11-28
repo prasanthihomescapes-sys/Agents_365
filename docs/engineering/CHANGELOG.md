@@ -26,3 +26,6 @@ Add explicit LangChain Core LCEL extraction, strict JSON parsing, mocked transpo
 
 ## DX-001 — 2026-11-28 (unreleased)
 Add framework illustration, complete tracked-file index, code dependency and blast-radius maps, ruleset JSON and mobile import guide. Give both CI checks unique names and remove meeting path filters so required checks always report. No runtime changes; new CI and owner import pending.
+
+## INF-001 — 2026-11-28 (unreleased)
+Optional synthetic-only inference broker, fixed free route or scoped LiteLLM alias; disabled by default. Mocked provider tests; no provider key or deployment.

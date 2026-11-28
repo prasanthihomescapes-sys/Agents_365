@@ -54,3 +54,5 @@ The exhausted retry path can still create a draft inside LangGraph, but unresolv
 LangChain Core composes the extraction pipeline. LangGraph controls its state, evidence verification and bounded correction loop. The deterministic control plane then checks the result independently, tracks execution and enforces adapter isolation. This keeps model reasoning separate from operational authority.
 
 [Whole-codebase index and blast-radius analysis](CODEINDEX.md).
+
+Optional guarded live mode (candidate): [Inference setup](INFERENCE_SETUP.md). Default remains deterministic. Live provider and grade must be verified separately; no paid or private-data inference approved.

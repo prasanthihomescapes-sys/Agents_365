@@ -162,3 +162,8 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 
 ## Maintenance rule
 Update this inventory and dependency/blast-radius map whenever adding, moving or changing a module's responsibility. Inspect the complete diff, record ADR and checkpoints and rerun all required checks. The map is not proof of runtime security.
+
+## INF-001 candidate additions
+- `orchestrator/inference_broker.py`: host-owned synthetic-only inference; shared host/process budget and provider availability are residual blast radius. Worker gets temporary loopback token, not provider key.
+- `orchestrator/tests/test_inference_broker.py`: mocked provider quota and access denial tests.
+- `docs/INFERENCE_SETUP.md`: opt-in secrets, provider quotas and live verification.

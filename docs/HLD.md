@@ -54,3 +54,6 @@ Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda,
 
 ## Maintenance navigation
 [CODEINDEX.md](CODEINDEX.md) maps implementation and residual blast radius. [JOB_DEMO.md](JOB_DEMO.md) illustrates LangChain inside LangGraph. The [ruleset guide](engineering/RULESET_SETUP.md) describes release protection; activation is separate from the versioned JSON proposal.
+
+## INF-001 candidate trust boundary
+Optional fixed-fictional remote inference: adapter → host-owned loopback capability broker → approved OpenAI-compatible provider. Provider keys stay in host. Per-invocation/process quotas and provider quota required; no private data, no automatic fixture masquerading as live. See [setup](INFERENCE_SETUP.md).
