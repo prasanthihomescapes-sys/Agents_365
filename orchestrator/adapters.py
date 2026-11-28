@@ -12,15 +12,9 @@ def handle(payload):
     result=build_graph().invoke({**payload,"attempts":0,"issues":[]})
     return {k:result[k] for k in OUTPUT["required"]}
 
-def evaluate(payload,output):
-    items=output["accepted"]
-    quote_ok=all(i["evidence"] and i["evidence"] in payload["transcript"] for i in items)
-    fields_ok=all(all(not i[f] or i[f].casefold() in i["evidence"].casefold() for f in ("owner","deadline")) for i in items)
-    fixture_ok=not payload["demo"] or (payload["transcript"]==SAMPLE and len(items)==5)
-    checks={"nonempty":bool(items),"exact_evidence":quote_ok,"grounded_fields":fields_ok,"no_unresolved_validation_errors":not output["issues"],"fixture":fixture_ok}
-    return {"passed":all(checks.values()),"checks":checks,"semantic_review_required":True}
+from evals.meeting import evaluate, RUBRIC_VERSION
 
 def registry():
     reg=Registry()
-    reg.register(Contract("meeting-to-action","0.1",("meeting.minutes",),INPUT,OUTPUT,"1","owner_acceptance_of_accurate_draft",max_seconds=250),handle,evaluate)
+    reg.register(Contract("meeting-to-action","0.2",("meeting.minutes",),INPUT,OUTPUT,RUBRIC_VERSION,"owner_acceptance_of_accurate_draft",max_seconds=250),handle,evaluate)
     return reg
