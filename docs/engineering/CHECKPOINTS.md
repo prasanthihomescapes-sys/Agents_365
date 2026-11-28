@@ -121,3 +121,6 @@ Integrated PR #7 head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 verified 88 tests
 
 ## CP-018 — 2026-11-29
 SEC-004B PR #10 exact head 3a50a3a831dd861b7acc83a60d06dacefcdc972d: 90 tests, all four CI runs green, release run 46176180266 inspected. Ready and reviewer requested. INT-001B branched from verified PR #9, fresh CI pending. No Neon connection or deployment.
+
+## CP-019 — 2026-11-29
+INT-001B exact head b08394d9880a058f79d836f421363fe8fd76f760: 98 tests and four green CI runs; inspected 46177582258; ready and reviewer requested. Neon dedicated free project created, ordinary roles verified, schema not installed; reviewed migration and verified admin subject remain gates. INT-002 new candidate; fresh CI pending.

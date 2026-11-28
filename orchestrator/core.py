@@ -15,7 +15,7 @@ from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
 from build_identity import build_identity
 
-POLICY_VERSION = "5"
+POLICY_VERSION = "6"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
@@ -145,6 +145,21 @@ class Orchestrator:
           status TEXT NOT NULL, cutoff INTEGER NOT NULL, created REAL NOT NULL, approved_by TEXT
         );
         CREATE UNIQUE INDEX IF NOT EXISTS active_rule ON rules(route_key) WHERE status='active';
+        CREATE TABLE IF NOT EXISTS rule_cohorts (
+          rule_id INTEGER PRIMARY KEY REFERENCES rules(id), proposal_watermark INTEGER NOT NULL,
+          route_key TEXT NOT NULL, agent TEXT NOT NULL, build_revision TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rule_evidence (
+          rule_id INTEGER NOT NULL REFERENCES rules(id), stage TEXT NOT NULL CHECK(stage IN ('train','holdout')),
+          task_id INTEGER NOT NULL REFERENCES tasks(id), content_hash TEXT NOT NULL, evidence_id TEXT NOT NULL,
+          PRIMARY KEY(rule_id,task_id), UNIQUE(rule_id,content_hash)
+        );
+        CREATE TRIGGER IF NOT EXISTS cohort_no_update BEFORE UPDATE ON rule_cohorts BEGIN SELECT RAISE(ABORT,'immutable cohort'); END;
+        CREATE TRIGGER IF NOT EXISTS cohort_no_delete BEFORE DELETE ON rule_cohorts BEGIN SELECT RAISE(ABORT,'immutable cohort'); END;
+        CREATE TRIGGER IF NOT EXISTS rule_evidence_no_update BEFORE UPDATE ON rule_evidence BEGIN SELECT RAISE(ABORT,'immutable rule evidence'); END;
+        CREATE TRIGGER IF NOT EXISTS rule_evidence_no_delete BEFORE DELETE ON rule_evidence BEGIN SELECT RAISE(ABORT,'immutable rule evidence'); END;
+        CREATE TRIGGER IF NOT EXISTS review_no_update BEFORE UPDATE ON reviews BEGIN SELECT RAISE(ABORT,'immutable review'); END;
+        CREATE TRIGGER IF NOT EXISTS review_no_delete BEFORE DELETE ON reviews BEGIN SELECT RAISE(ABORT,'immutable review'); END;
         CREATE TABLE IF NOT EXISTS events (
           id INTEGER PRIMARY KEY, at REAL NOT NULL, event TEXT NOT NULL, details TEXT NOT NULL
         );
@@ -238,7 +253,7 @@ class Orchestrator:
                             (agent,int(enabled),generation+1,reason,time.time()))
             self.event("adapter_control",agent_identity=f"{self.client}/{agent}",enabled=enabled,generation=generation+1,owner=owner,reason=reason)
             if not enabled:
-                for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'",(agent,)).fetchall():
+                for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status IN ('candidate','active')",(agent,)).fetchall():
                     self._revoke(row["id"],"adapter_disabled")
 
     def adapter_status(self):
@@ -252,8 +267,12 @@ class Orchestrator:
         key = fingerprint([POLICY_VERSION,self.registry.revision,task["kind"],
                            [[self.registry.entries[i][0].manifest(),self.adapter_generation(i)[1]] for i in candidates]])
         rule = self.db.execute("SELECT id,agent FROM rules WHERE route_key=? AND status='active'", (key,)).fetchone()
-        if rule and rule["agent"] in candidates:
-            return key,rule["agent"],"rule",rule["id"]
+        if rule:
+            with self.tx():
+                current=self.db.execute("SELECT * FROM rules WHERE id=? AND status='active'",(rule["id"],)).fetchone()
+                if current and current["agent"] in candidates and self.rule_current(current):
+                    return key,current["agent"],"rule",current["id"]
+                if current:self._revoke(current["id"],"stale_rule_evidence")
         if len(candidates)==1:
             return key,candidates[0],"static",None
         if self.planner is None:
@@ -290,6 +309,7 @@ class Orchestrator:
                   "input_hash":task["input_hash"],"payload_hash":fingerprint(payload),"contract_hash":fingerprint(contract.manifest()),
                   "build_revision":self.registry.revision,"dependencies":self.dependency_links(task["id"]),
                   "policy_version":POLICY_VERSION,"rubric_version":contract.rubric_version,
+                  "route_key":route_key,"route_mode":mode,"rule_id":rule_id,
                   "steps":list(contract.steps),"effects":list(contract.effects),"adapter_generation":generation,
                   "max_seconds":contract.max_seconds,"max_attempts":contract.max_attempts,
                   "output_schema":contract.output_schema,"success_metric":contract.success_metric}
@@ -304,6 +324,9 @@ class Orchestrator:
                 with self.tx():
                     self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,**event)
             def permitted():
+                if rule_id:
+                    current=self.db.execute("SELECT * FROM rules WHERE id=? AND status='active'",(rule_id,)).fetchone()
+                    if not current or not self.rule_current(current):return False
                 return self.adapter_generation(agent)==(True,generation) and self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",(task["id"],task["lease"],time.time())).fetchone() is not None
             def invoke(payload):
                 if not permitted(): raise AdapterStopped("disabled or stale lease")
@@ -331,7 +354,9 @@ class Orchestrator:
                 status="queued"
         elapsed=int((time.monotonic()-started)*1000)
         with self.tx():
-            if agent and generation is not None and (self.adapter_generation(agent)!=(True,generation) or not self.dependencies_current(task["id"])):
+            active_rule=self.db.execute("SELECT * FROM rules WHERE id=? AND status='active'",(rule_id,)).fetchone() if rule_id else None
+            if agent and generation is not None and (self.adapter_generation(agent)!=(True,generation) or not self.dependencies_current(task["id"]) or
+                    (rule_id and (not active_rule or not self.rule_current(active_rule)))):
                 status,error,output="blocked","AdapterStopped",None
                 evaluation={"passed":False,"score":0,"error":error}
             if plan and evaluation is not None:
@@ -388,6 +413,7 @@ class Orchestrator:
                 plan["task"]==task["id"] and plan["attempt"]==task["attempts"] and
                 plan["agent_identity"]==plan_row["agent_identity"]==grade_row["agent_identity"]==identity and
                 plan["policy_version"]==POLICY_VERSION and plan["build_revision"]==self.registry.revision and
+                plan["route_key"]==task["route_key"] and plan["route_mode"]==task["mode"] and plan["rule_id"]==task["rule_id"] and
                 plan["contract_hash"]==fingerprint(contract.manifest()) and plan["rubric_version"]==contract.rubric_version and
                 plan["input_hash"]==task["input_hash"] and plan["payload_hash"]==fingerprint(json.loads(task["payload"])) and
                 self.adapter_generation(task["agent"])==(True,plan["adapter_generation"]) and
@@ -415,53 +441,104 @@ class Orchestrator:
                 self._revoke(t["rule_id"],"owner_rejected")
 
     def _observations(self,key,cutoff=0,upper=None):
-        sql="""SELECT t.id,t.agent,t.input_hash,t.status,t.mode,r.accepted FROM tasks t
-               LEFT JOIN reviews r ON r.task_id=t.id
-               WHERE t.route_key=? AND t.id>?"""
+        sql="SELECT * FROM tasks WHERE route_key=? AND id>?"
         args=[key,cutoff]
         if upper is not None:
-            sql+=" AND t.id<=?"; args.append(upper)
-        return self.db.execute(sql+" ORDER BY t.id",args).fetchall()
+            sql+=" AND id<=?";args.append(upper)
+        return self.db.execute(sql+" ORDER BY id",args).fetchall()
 
-    @staticmethod
-    def _evidence(rows,agent,minimum):
-        # Conservative: every observation must be independently reviewed, accepted,
-        # inference-routed to this same agent, and distinct in input.
-        return (len({r["input_hash"] for r in rows})>=minimum and
-                all(r["status"]=="succeeded" and r["accepted"]==1 and
-                    r["mode"]=="inference" and r["agent"]==agent for r in rows))
+    def content_hash(self,task):
+        # Exact canonical task content, deliberately independent of occurrence,
+        # idempotency keys, signal source, and downstream parent identifiers.
+        return fingerprint([task["kind"],json.loads(task["payload"])])
 
-    def propose(self, task_id):
+    def route_current(self,task):
+        payload=json.loads(task["payload"])
+        candidates=[a for a in self.registry.eligible(task["kind"],payload) if self.adapter_generation(a)[0]]
+        return (task["agent"] in candidates and task["route_key"]==fingerprint(
+            [POLICY_VERSION,self.registry.revision,task["kind"],
+             [[self.registry.entries[i][0].manifest(),self.adapter_generation(i)[1]] for i in candidates]]))
+
+    def _evidence(self,rows,agent,minimum):
+        if len(rows)<minimum:return False
+        if any(r["mode"]!="inference" or r["agent"]!=agent or not self.accepted_current(r)
+               or not self.route_current(r) for r in rows):return False
+        return len({self.content_hash(r) for r in rows})==len(rows)
+
+    def _freeze(self,rule_id,stage,rows):
+        for row in rows:
+            self.db.execute("INSERT INTO rule_evidence VALUES (?,?,?,?,?)",
+                            (rule_id,stage,row["id"],self.content_hash(row),self.evidence_id(row)))
+
+    def _frozen(self,rule,stage,minimum,cohort):
+        refs=self.db.execute("SELECT * FROM rule_evidence WHERE rule_id=? AND stage=? ORDER BY task_id",
+                             (rule["id"],stage)).fetchall()
+        rows=[self.get(ref["task_id"]) for ref in refs]
+        if any(not row for row in rows) or not self._evidence(rows,rule["agent"],minimum):return None
+        for ref,row in zip(refs,rows):
+            if (row["route_key"]!=rule["route_key"] or self.content_hash(row)!=ref["content_hash"] or
+                self.evidence_id(row)!=ref["evidence_id"] or
+                (stage=="train" and row["id"]>rule["cutoff"]) or
+                (stage=="holdout" and row["id"]<=cohort["proposal_watermark"])):
+                return None
+        return rows
+
+    def _cohort(self,rule):
+        c=self.db.execute("SELECT * FROM rule_cohorts WHERE rule_id=?",(rule["id"],)).fetchone()
+        if not c or c["route_key"]!=rule["route_key"] or c["agent"]!=rule["agent"] or c["build_revision"]!=self.registry.revision:
+            return None
+        if c["proposal_watermark"]<rule["cutoff"]:return None
+        return c
+
+    def rule_current(self,rule):
+        try:
+            cohort=self._cohort(rule)
+            if not cohort or rule["status"]!="active" or not rule["approved_by"]:return False
+            train=self._frozen(rule,"train",TRAIN_COUNT,cohort)
+            hold=self._frozen(rule,"holdout",HOLDOUT_COUNT,cohort)
+            return bool(train and hold and not ({self.content_hash(r) for r in train}&{self.content_hash(r) for r in hold}))
+        except (ValueError,TypeError,KeyError,IndexError,sqlite3.Error):
+            return False
+
+    def propose(self,task_id):
         with self.tx():
-            t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-            if not t or t["mode"]!="inference" or t["status"]!="succeeded":
-                raise ValueError("Select a reviewed inference task")
+            t=self.get(task_id)
+            if not t or t["mode"]!="inference" or not self.accepted_current(t) or not self.route_current(t):
+                raise ValueError("Select a current reviewed inference task")
+            if self.db.execute("SELECT 1 FROM rules WHERE route_key=? AND status IN ('candidate','active')",(t["route_key"],)).fetchone():
+                raise ValueError("Current route already has a candidate or active rule")
             rows=self._observations(t["route_key"],upper=task_id)
             if not self._evidence(rows,t["agent"],TRAIN_COUNT):
-                raise ValueError("Insufficient clean, distinct, owner-reviewed training evidence")
+                raise ValueError("Insufficient clean, distinct, current owner-reviewed training evidence")
+            # Capture ALL already-submitted tasks, including those queued or
+            # running. Completion/review after proposal does not make them holdout.
+            watermark=self.db.execute("SELECT coalesce(max(id),0) FROM tasks").fetchone()[0]
             cur=self.db.execute("INSERT INTO rules(route_key,agent,status,cutoff,created) VALUES (?,?,?,?,?)",
                                 (t["route_key"],t["agent"],"candidate",task_id,time.time()))
-            self.event("rule_proposed",rule=cur.lastrowid,agent=t["agent"])
-            return cur.lastrowid
+            rid=cur.lastrowid
+            self.db.execute("INSERT INTO rule_cohorts VALUES (?,?,?,?,?)",(rid,watermark,t["route_key"],t["agent"],self.registry.revision))
+            self._freeze(rid,"train",rows)
+            self.event("rule_proposed",rule=rid,agent=t["agent"],watermark=watermark,training=len(rows))
+            return rid
 
-    def promote(self, rule_id, approver):
-        if not approver:
-            raise ValueError("Owner approval required")
+    def promote(self,rule_id,approver):
+        if not approver:raise ValueError("Owner approval required")
         with self.tx():
             rule=self.db.execute("SELECT * FROM rules WHERE id=? AND status='candidate'",(rule_id,)).fetchone()
-            if not rule:
-                raise ValueError("Candidate not found")
-            training=self._observations(rule["route_key"],upper=rule["cutoff"])
-            holdout=self._observations(rule["route_key"],cutoff=rule["cutoff"])
-            if (not self._evidence(training,rule["agent"],TRAIN_COUNT) or
-                not self._evidence(holdout,rule["agent"],HOLDOUT_COUNT) or
-                {r["input_hash"] for r in training} & {r["input_hash"] for r in holdout}):
-                raise ValueError("Independent holdout gate not satisfied")
+            if not rule:raise ValueError("Candidate not found")
+            cohort=self._cohort(rule)
+            training=self._frozen(rule,"train",TRAIN_COUNT,cohort) if cohort else None
+            if not training:raise ValueError("Training evidence is stale or missing")
+            holdout=self._observations(rule["route_key"],cutoff=cohort["proposal_watermark"])
+            if (not self._evidence(holdout,rule["agent"],HOLDOUT_COUNT) or
+                {self.content_hash(r) for r in training}&{self.content_hash(r) for r in holdout}):
+                raise ValueError("Independent post-proposal holdout gate not satisfied")
+            self._freeze(rule_id,"holdout",holdout)
             self.db.execute("UPDATE rules SET status='active',approved_by=? WHERE id=?",(approver,rule_id))
-            self.event("rule_promoted",rule=rule_id,approver=approver)
+            self.event("rule_promoted",rule=rule_id,approver=approver,holdout=len(holdout))
 
     def _revoke(self,rule_id,reason):
-        self.db.execute("UPDATE rules SET status='revoked' WHERE id=? AND status='active'",(rule_id,))
+        self.db.execute("UPDATE rules SET status='revoked' WHERE id=? AND status IN ('candidate','active')",(rule_id,))
         self.event("rule_revoked",rule=rule_id,reason=reason)
 
     def revoke(self,rule_id,owner):

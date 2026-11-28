@@ -62,3 +62,6 @@ Address F-01/F-12/AUD-08 with strict JSON/item validation, complete-line lexical
 
 ## INT-001B — 2026-11-29 (unreleased)
 Immutable build/contract/rubric/generation and output lineage, parent evidence linkage and stale rejection, version-aware demo controls. Fresh CI/review required.
+
+## INT-002 — 2026-11-29 (unreleased)
+Exact-content learning diversity, frozen cohorts, prospective holdout and stale rule rejection. Policy version 6. Fresh CI/review required.

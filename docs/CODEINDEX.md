@@ -222,3 +222,6 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 
 ## INT-001B
 `build_identity.py` source/dependency fingerprint; `core.py` immutable attempt/dependency records and current evidence check; `workflow.py` parent-linked progression; `demo_service.py` version-aware controls; `tests/test_lineage.py` regression.
+
+## INT-002
+`core.py` rule_cohorts/rule_evidence, content digest, proposal watermark and current rule checks. `tests/test_learning_evidence.py` adversarial learning regressions.
