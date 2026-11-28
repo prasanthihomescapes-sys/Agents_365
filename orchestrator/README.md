@@ -55,3 +55,7 @@ flowchart TD
  I --> J[Candidate and holdout]
  J -->|Owner approval| D
 ```
+
+## Evidence-first execution (v0.2)
+
+Independent evaluator code and fixed reference transactions live under evals/. Each attempt freezes a plan before invoking the handler; the host records actual start/completion events, scores conformance, schema and rubric checks, and preserves each attempt grade. Failed grades trigger bounded retries. Exact canonical payload duplicates map to one task across idempotency keys. A new legitimate repetition of an identical payload will need an explicit business occurrence identifier in a future contract version. Agent identity is client/name@version, an audit label rather than an authenticated principal. SQLite triggers prohibit ordinary updates/deletes of plans and grades, not privileged database tampering. The current gate observes one coarse handler invocation only: internal LangGraph nodes and tool calls are not mediated yet. Trusted handlers can bypass the boundary; per-agent process identity, sandbox and capability broker remain mandatory before real client deployment. Golden reference coverage begins with one fixed fictional meeting and negative regression cases; arbitrary transcript semantic correctness and generated prose entailment are not established. No agent may self-certify. Owner-reviewed results remain necessary for rule promotion; production holdouts must be independently curated. CI configured, results not yet verified.
