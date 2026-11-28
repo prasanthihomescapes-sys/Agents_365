@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,13 @@ def require(condition,message):
 
 def preflight():
     paths=run(["git","ls-files","-z"],capture=True).split("\0")
+    patterns=[r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",r"\bgh[pousr]_[A-Za-z0-9]{30,}\b",r"\bgithub_pat_[A-Za-z0-9_]{40,}\b",r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b",r"\bAKIA[A-Z0-9]{16}\b"]
     for rel in paths:
         if not rel:continue
         path=ROOT/rel
+        if path.is_file() and path.stat().st_size<2_000_000:
+            content=path.read_text(encoding="utf-8",errors="ignore")
+            require(not any(re.search(pattern,content) for pattern in patterns),"Potential credential in tracked file: "+rel)
         if path.suffix==".py":
             compile(path.read_bytes(),str(path),"exec")
         # These artifact classes must never be versioned.
