@@ -89,6 +89,7 @@ class PgTests(unittest.TestCase):
         from access_policy import AccessPolicy,Principal
         from security_audit import AuditStore
         self.admin.install_security_audit()
+        self.admin.install_database_policy("admin")
         self.admin.set_enabled(True)
         u=Principal("user","u@example.invalid",time.time()+600)
         a=Principal("admin","a@example.invalid",time.time()+600)
@@ -98,12 +99,51 @@ class PgTests(unittest.TestCase):
             policy.decide(a,rid,True)
             with policy.activate(u,"session",rid):
                 policy.claim()
-                self.runtime.reserve_authorized(rid+":1",rid,"user","admin","scoped-proxy","fixture")
+                self.runtime.reserve_authorized(rid+":1",rid,"user","admin","scoped-proxy","openai/fixture")
                 policy.revoke(a,rid)
                 with self.assertRaises(BudgetDenied):
-                    self.runtime.reserve_authorized(rid+":2",rid,"user","admin","scoped-proxy","fixture")
+                    self.runtime.reserve_authorized(rid+":2",rid,"user","admin","scoped-proxy","openai/fixture")
         with psycopg.connect(RUNTIME) as db:
             with self.assertRaises(psycopg.Error):db.execute("DELETE FROM agents365_budget.security_events")
+    def test_hardened_direct_sql_denied_and_truncate_guard(self):
+        from financial_policy import subject_hash
+        self.admin.install_security_audit()
+        self.admin.install_database_policy("admin")
+        self.runtime.require_hardened("admin")
+        with self.assertRaises(BudgetDenied):self.runtime.require_hardened("imposter")
+        self.admin.set_enabled(True)
+        with self.assertRaises(BudgetDenied):self.runtime.reserve("r","g","s","admin","scoped-proxy","openai/fixture")
+        with self.assertRaises(BudgetDenied):self.runtime.reserve_authorized("g:1","g","s","admin","scoped-proxy","openai/fixture")
+        for sql in ("INSERT INTO agents365_budget.reservations VALUES('r','x','x','g','s','a','scoped-proxy','m',0)",
+                    "INSERT INTO agents365_budget.security_events VALUES('g',1,'x','broker_claimed','s','t','a','a','x',1)"):
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                with psycopg.connect(RUNTIME) as db:db.execute(sql)
+        for table in ("reservations","outcomes","security_events","events","config","policy_v2"):
+            with self.assertRaises(psycopg.Error):
+                with psycopg.connect(ADMIN) as db:db.execute("TRUNCATE agents365_budget."+table+" CASCADE")
+        from datetime import datetime,timezone,timedelta
+        expiry=(datetime.now(timezone.utc)+timedelta(minutes=3)).isoformat(timespec="microseconds")
+        s,session,a=map(subject_hash,("s","session","admin"))
+        with self.assertRaises(BudgetDenied):self.runtime.append_audit_event("g","broker_claimed",s,session,"",a,expiry)
+        self.runtime.append_audit_event("g","requested",s,session,s,"",expiry)
+        with self.assertRaises(BudgetDenied):
+            self.runtime.append_audit_event("g","approved",s,session,s,s,expiry)
+        self.runtime.append_audit_event("g","approved",s,session,a,a,expiry)
+        self.runtime.append_audit_event("g","run_started",s,session,s,a,expiry)
+        self.runtime.append_audit_event("g","broker_claimed",s,session,"",a,expiry)
+        def reserve(i):
+            try:
+                self.runtime.reserve_authorized("g:"+str(i),"g","s","admin","scoped-proxy","openai/fixture")
+                return 1
+            except BudgetDenied:return 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(pool.map(reserve,[1,2,1,2,3,4,1,2])),2)
+        self.assertEqual(self.runtime.summary()["calls_reserved"],2)
+        self.runtime.append_audit_event("g","revoked",s,session,a,a,expiry)
+        with self.assertRaises(BudgetDenied):
+            self.runtime.reserve_authorized("g:1","g","s","admin","scoped-proxy","openai/fixture")
+        with self.assertRaises(BudgetDenied):self.runtime.append_audit_event("g","approved",s,session,a,a,expiry)
+        self.assertEqual(self.runtime.summary()["calls_reserved"],2)
     def test_user_grant_and_route(self):
         self.admin.set_enabled(True)
         for i in range(2):self.runtime.reserve("r"+str(i),"g","same","admin","scoped-proxy","fixture")
