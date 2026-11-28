@@ -92,6 +92,30 @@ class PostgresLedger(Ledger):
             pin=db.execute("SELECT admin_hash FROM agents365_budget.policy_v2 WHERE slot=1").fetchone()
             if not pin or pin["admin_hash"]!=subject_hash(admin_subject):
                 raise BudgetDenied("Database administrator pin mismatch")
+    def install_separate_authority(self):
+        with self.tx() as (db,c):
+            if c["enabled"] or c["schema_version"]!=2:
+                raise BudgetDenied("Disable version 2 ledger before authority migration")
+            if db.execute("SELECT 1 FROM security_events LIMIT 1").fetchone() or db.execute("SELECT 1 FROM reservations LIMIT 1").fetchone():
+                raise BudgetDenied("Existing history requires reviewed migration")
+            db.conn.execute((Path(__file__).with_name("sql")/"separate_authority.sql").read_text())
+            db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(self.stamp(db),"separate_authority_installed","local-operator"))
+    def split_mode(self,db):
+        return bool(db.execute("SELECT to_regclass('agents365_budget.authority_v1') IS NOT NULL").fetchone()[0])
+    def require_split_authority(self):
+        with self.tx() as (db,c):
+            if c["schema_version"]!=2 or not self.split_mode(db):
+                raise BudgetDenied("Separate approval migration required")
+            if not db.execute("SELECT 1 FROM authority_v1 WHERE slot=1").fetchone():
+                raise BudgetDenied("Separate approval policy missing")
+            check=db.execute("""SELECT session_user='agents365_budget_runtime'
+              AND NOT pg_has_role(session_user,'agents365_budget_approver','MEMBER')
+              AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=session_user AND
+                (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication))
+              AND NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=session_user)
+              AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='agents365_budget.security_events'::regclass
+                AND tgname='authority_split' AND tgenabled IN ('O','A'))""").fetchone()
+            if not check or not check[0]:raise BudgetDenied("Unsafe public database role or approval policy")
     def append_audit_event(self,grant,action,subject,session,actor,approver,expiry):
         with self.tx() as (db,c):
             if c["schema_version"]!=2:raise BudgetDenied("Database policy migration required")
@@ -139,7 +163,7 @@ def main():
     init.add_argument("--route",choices=("openrouter-free","scoped-proxy"),required=True)
     for field in ("daily-calls","lifetime-calls","per-call-microusd","daily-microusd","lifetime-microusd"):
         init.add_argument("--"+field,type=int,required=True)
-    for name in ("status","enable","disable","install-security-audit","install-database-policy"):
+    for name in ("status","enable","disable","install-security-audit","install-database-policy","install-separate-authority"):
         cmd=sub.add_parser(name);cmd.add_argument("--identity",required=True)
     a=p.parse_args()
     dsn=os.getenv("AGENTS365_BUDGET_ADMIN_DSN","")
@@ -151,6 +175,7 @@ def main():
         ledger=PostgresLedger(dsn,a.identity)
         if a.command=="install-security-audit":ledger.install_security_audit()
         elif a.command=="install-database-policy":ledger.install_database_policy(os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip())
+        elif a.command=="install-separate-authority":ledger.install_separate_authority()
         elif a.command!="status":ledger.set_enabled(a.command=="enable")
         print(json.dumps(ledger.summary()))
 if __name__=="__main__":main()

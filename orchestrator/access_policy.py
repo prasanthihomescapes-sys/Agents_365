@@ -83,8 +83,30 @@ class AccessPolicy:
                  "state":"pending","expires":min(principal.expires,time.time()+900)}
             self.records[rid]=row;self.audit("requested",row,principal.subject)
             return rid
+    def sync_external(self,row):
+        if not self.audit_factory or row["state"] not in ("pending","approved"):return
+        try:
+            store=self.audit_factory()
+            decision=store.external_decision(row) if hasattr(store,"external_decision") else None
+            if decision is None:return
+            state,admin,expiry=decision
+            if state=="approved":
+                row["approver"]=admin
+                row["expires"]=min(row["expires"],expiry)
+            row["state"]=state
+        except Exception:
+            row["state"]="revoked"
+    def require_local_decision(self):
+        if self.audit_factory:
+            try:
+                store=self.audit_factory()
+                external=hasattr(store,"external_mode") and store.external_mode()
+            except Exception as exc:
+                raise Denied("Approval policy unavailable") from exc
+            if external:raise Denied("Use separate trusted approval operator")
     def decide(self,admin,rid,approve):
         if not administrator(admin) or type(approve) is not bool:raise Denied("Super-admin approval required")
+        self.require_local_decision()
         with self.lock:
             self.expire()
             row=self.records.get(rid)
@@ -95,6 +117,7 @@ class AccessPolicy:
             self.audit(row["state"],row,admin.subject)
     def revoke(self,admin,rid):
         if not administrator(admin):raise Denied("Super-admin required")
+        self.require_local_decision()
         with self.lock:
             row=self.records.get(rid)
             if not row or row["state"] not in ("pending","approved","running","claimed"):raise Denied("Request not active")
@@ -110,7 +133,9 @@ class AccessPolicy:
         with self.lock:
             self.expire()
             row=self.records.get(rid)
-            if row and row["subject"]==principal.subject and row["session"]==session:return row["state"]
+            if row and row["subject"]==principal.subject and row["session"]==session:
+                self.sync_external(row)
+                return row["state"]
             return None
     def logout(self,principal,session):
         if not isinstance(principal,Principal):return
@@ -126,7 +151,8 @@ class AccessPolicy:
         with self.lock:
             self.expire()
             row=self.records.get(rid)
-            if not row or row["subject"]!=principal.subject or row["session"]!=session or row["state"]!="approved":
+            if row and row["subject"]==principal.subject and row["session"]==session:self.sync_external(row)
+            if not row or row["subject"]!=principal.subject or row["session"]!=session or row["state"]!="approved" or row["expires"]<=time.time():
                 raise Denied("Single-use approved grant required")
             row["state"]="running"
             row["expires"]=min(row["expires"],principal.expires)

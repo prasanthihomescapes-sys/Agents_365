@@ -16,3 +16,5 @@ Required CI runs a disposable PostgreSQL service and separate least-privilege ru
 SEC-002 requires explicit authorization audit migration and a current durable claim before reservation. See [security audit](SECURITY_AUDIT.md).
 
 SEC-004A candidate supersedes the hosted direct-insert permissions with v2 functions. See [database policy](DATABASE_POLICY.md) before any hosted setup; live remains off.
+
+SEC-004B adds a mandatory separate approval role for hosted inference. See [operator workflow](SEPARATE_APPROVAL.md).

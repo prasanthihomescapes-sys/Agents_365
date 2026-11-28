@@ -86,3 +86,6 @@ points remain owner-local and outside this public execution boundary.
 
 ## SEC-004A candidate
 PostgreSQL v2 DB functions validate authorization transitions and atomic claim-linked reservations; runtime direct insert removed for these tables, history truncate guards added. Trusted host still asserts OIDC identity. See [database policy](DATABASE_POLICY.md).
+
+## SEC-004B candidate
+Separate SQL approval identity, public runtime and schema owner; hosted browser refreshes independent decision. See [separate approval authority](SEPARATE_APPROVAL.md).

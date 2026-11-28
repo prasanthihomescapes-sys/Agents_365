@@ -1,5 +1,7 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 from uuid import uuid4
+import os
+import hashlib
 import streamlit as st
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
@@ -53,9 +55,14 @@ if administrator(principal):
     with st.expander("Super-admin approval queue",expanded=True):
         rows=POLICY.pending(principal)
         if not rows:st.caption("No active requests.")
+        external=os.getenv("AGENTS365_BUDGET_BACKEND")=="postgres"
+        if external:st.info("Hosted decisions are made using the separate trusted approval operator, not this dashboard.")
         for req in rows:
             rid=req["id"]
             st.text(req["email"]+" · "+req["state"])
+            if external:
+                st.text("Grant: "+rid)
+                continue
             left,right=st.columns(2)
             try:
                 if req["state"]=="pending":
@@ -92,6 +99,9 @@ if principal and live_enabled() and "executive-operations" in EDITIONS[edition]:
     st.caption("Live mode: one approved run, five-minute maximum approval window; no customer data.")
     if status in ("pending","approved","running","claimed"):
         st.text("Live request: "+status)
+        if os.getenv("AGENTS365_BUDGET_BACKEND")=="postgres":
+            st.text("Grant: "+rid)
+            st.text("Subject fingerprint: "+hashlib.sha256(principal.subject.encode()).hexdigest())
         st.button("Refresh request status",key="refresh_request")
     elif st.button("Request live demo",key="request_live"):
         try:
