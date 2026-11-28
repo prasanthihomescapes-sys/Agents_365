@@ -1,5 +1,5 @@
-# Entry point for Streamlit Community Cloud; only the fictional public demo is exposed.
+# Public fictional dashboard only; all execution through registered adapters.
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent / "meeting-to-action"))
-import public_demo
+sys.path.insert(0,str(Path(__file__).resolve().parent / 'orchestrator'))
+import dashboard
