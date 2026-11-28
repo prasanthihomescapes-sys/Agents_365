@@ -96,3 +96,22 @@ regression or skip gate was weakened; Windows support is a separate follow-up.
 The local evidence labels the baseline HEAD with uncommitted changes, not a
 certified candidate. Release evidence now includes `worktree_dirty` to make this
 distinction explicit. New Linux exact-head/PR CI is required before any pass claim.
+
+## CP-016 — 2026-11-28T09:50:24Z — SEC-003 implementation verified
+Draft [PR #6](https://github.com/prasanthihomescapes-sys/Agents_365/pull/6) is stacked
+on PR #5 at 6609a7c870def8ef5a777040a8ed1839ac292d36. Implementation commit
+868dfa30399659fce122bd93c80fdf22c76090b0, tree
+c92a2a985305ff0b0b646b0a0690d52e0d1096a1; published tree matched local Git index.
+
+- [Exact-head release run 46132043268](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46132043268), job 140939122491: success; evidence commit 868dfa30399659fce122bd93c80fdf22c76090b0, worktree_dirty false; release completed 09:48:20Z.
+- [PR release run 46132070557](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46132070557), job 140939206996: success; tested merge commit 206b3b306197b275ae83ddf6aefdd7ae71779b91, worktree_dirty false; release completed 09:49:52Z.
+- Meeting workflows 46132043274 (push) and 46132070554 (PR): success.
+- Both release logs: 7 real disposable PostgreSQL tests, 10 meeting tests, 71 orchestrator tests = 88 tests passed, including 21 new resource/service regressions; no skipped tests. Preflight/compilation/dependency check, CLI lifecycle and interactive dashboard login/six-agent/cache/overload/disabled-control stages all passed.
+- Dependency inventory and timestamped release JSON uploaded. Push artifact 15258083164 (`release-evidence-46132043268-1`), digest `sha256:38d0e86b4f9ea6c5eaf45f82359899a2ac57d9936fb65e7aaec34f66a5924ec9` verified through the artifact API. Python 3.11 Linux CI is the release evidence; local Windows limitations remain CP-015.
+- Logs retain upstream Node `punycode` deprecation warnings and Streamlit AppTest bare-context warning; disposable PostgreSQL initdb reports local trust setup. These are not silently suppressed or represented as warning-free CI.
+
+No independent review, merge or deploy occurred. PRs #1–#5 remain preserved.
+This evidence-only checkpoint update requires fresh CI on its own resulting SHA;
+the final head/merge evidence and remaining gates are maintained in PR #6's body
+without further code changes. Keep draft and live disabled pending actual review
+and all deployment, provider, identity and resource-isolation release gates.
