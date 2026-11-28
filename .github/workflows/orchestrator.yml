@@ -10,6 +10,18 @@ jobs:
     name: Agents365 release gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-only
+          POSTGRES_DB: agents365_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agents365_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
@@ -29,6 +41,12 @@ jobs:
           fi
       - name: Clean dependency install
         run: python -m pip install -r requirements.txt
+      - name: PostgreSQL financial integration (disposable CI only)
+        env:
+          AGENTS365_DISPOSABLE_PG_TEST: "1"
+          AGENTS365_CI_PG_ADMIN: postgresql://postgres:ci-postgres-only@127.0.0.1:5432/agents365_ci?sslmode=disable
+          AGENTS365_CI_PG_RUNTIME: postgresql://agents365_budget_runtime:ci-runtime-only@127.0.0.1:5432/agents365_ci?sslmode=disable
+        run: python -m unittest discover -s orchestrator/tests_pg -v
       - name: Release validation
         run: RELEASE_EVIDENCE="$RUNNER_TEMP/agents365-release-evidence.json" python scripts/release_check.py
       - name: Dependency inventory

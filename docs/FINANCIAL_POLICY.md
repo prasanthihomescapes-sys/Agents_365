@@ -21,3 +21,6 @@ Ledger starts disabled. After verifying provider hard spending cap, free route, 
 
 ## Audit and limitations
 Reservations store UTC timestamp, opaque grant/attempt ID, hashed user and approving subject, model/route and conservative bound, never prompt, email or key. Outcomes record status, optional token counts and optional provider/SDK-reported cost. SQLite triggers prevent ordinary history mutation; host operator can still alter the file/schema. Approval/revoke lifecycle remains process-local; this is durable financial audit, not complete durable security audit. Durable distributed PostgreSQL admission and full immutable security event log remain pending. Provider caps, actual cost/route, SDK provenance and real OAuth must still be verified. Operator attestations are not automated proof. CI uses fictional identities and mocked responses only.
+
+## FIN-002 candidate
+External PostgreSQL support supersedes the hosted storage blocker at code level only; [setup and limitations](POSTGRES_FINANCIAL_POLICY.md). Actual durable database configuration and release gates remain pending.

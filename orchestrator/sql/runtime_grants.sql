@@ -1,0 +1,7 @@
+-- Run as schema owner, after creating a dedicated login role agents365_budget_runtime
+-- with a unique secret via secure database administration. Never grant role ownership,
+-- superuser, inherited administrator privileges, schema CREATE, or SET ROLE to owner.
+GRANT USAGE ON SCHEMA agents365_budget TO agents365_budget_runtime;
+GRANT SELECT ON agents365_budget.config, agents365_budget.reservations, agents365_budget.outcomes TO agents365_budget_runtime;
+GRANT INSERT ON agents365_budget.reservations, agents365_budget.outcomes TO agents365_budget_runtime;
+GRANT EXECUTE ON FUNCTION agents365_budget.stop_overrun() TO agents365_budget_runtime;

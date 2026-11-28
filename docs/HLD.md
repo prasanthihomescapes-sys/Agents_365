@@ -66,3 +66,6 @@ Visitor → guest deterministic only OR verified Google OIDC → subject/session
 
 ## FIN-001 candidate financial gate
 Host broker must commit a durable per-request reservation before calling LiteLLM; immutable ledger identity, daily/lifetime and user/grant limits, conservative monetary cap and persistent kill switch. Single-host persistent SQLite only; external distributed store pending. See [financial policy](FINANCIAL_POLICY.md).
+
+## FIN-002 candidate hosted storage
+Financial admission uses a shared external PostgreSQL ledger (transaction lock, database UTC clock, runtime role separate from owner), or local persistent SQLite for DIY. Missing store denies live; no automatic reset or fallback. See [PostgreSQL policy](POSTGRES_FINANCIAL_POLICY.md).

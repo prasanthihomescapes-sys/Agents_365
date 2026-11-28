@@ -29,6 +29,20 @@ def subject_hash(value):
 def integer(value):
     return type(value) is int and 0<=value<=MAX_INTEGER
 
+def validate_limits(daily_calls,lifetime_calls,per_call_microusd,daily_microusd,lifetime_microusd,route):
+    if not all(integer(v) for v in (daily_calls,lifetime_calls,per_call_microusd,daily_microusd,lifetime_microusd)):
+        raise BudgetDenied("Invalid limit")
+    if not 1<=daily_calls<=MAX_DAILY_CALLS or lifetime_calls<daily_calls:
+        raise BudgetDenied("Invalid call limit")
+    if not per_call_microusd<=daily_microusd<=lifetime_microusd:
+        raise BudgetDenied("Invalid monetary limits")
+    if route=="openrouter-free":
+        if any((per_call_microusd,daily_microusd,lifetime_microusd)):
+            raise BudgetDenied("Free route must use zero monetary limits")
+    elif route=="scoped-proxy":
+        if per_call_microusd<=0:raise BudgetDenied("Proxy requires a conservative positive charge bound")
+    else:raise BudgetDenied("Unknown route")
+
 class Ledger:
     def __init__(self,path,identity):
         self.path=Path(path)
@@ -67,18 +81,7 @@ class Ledger:
         path=Path(path)
         if not path.is_absolute() or not path.parent.is_dir():
             raise BudgetDenied("Use an existing private persistent directory")
-        if not all(integer(v) for v in (daily_calls,lifetime_calls,per_call_microusd,daily_microusd,lifetime_microusd)):
-            raise BudgetDenied("Invalid limit")
-        if not 1<=daily_calls<=MAX_DAILY_CALLS or lifetime_calls<daily_calls:
-            raise BudgetDenied("Invalid call limit")
-        if not per_call_microusd<=daily_microusd<=lifetime_microusd:
-            raise BudgetDenied("Invalid monetary limits")
-        if route=="openrouter-free":
-            if any((per_call_microusd,daily_microusd,lifetime_microusd)):
-                raise BudgetDenied("Free route must use zero monetary limits")
-        elif route=="scoped-proxy":
-            if per_call_microusd<=0:raise BudgetDenied("Proxy requires a conservative positive charge bound")
-        else:raise BudgetDenied("Unknown route")
+        validate_limits(daily_calls,lifetime_calls,per_call_microusd,daily_microusd,lifetime_microusd,route)
         identity=uuid.uuid4().hex
         fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         os.close(fd)
@@ -127,12 +130,16 @@ class Ledger:
         with self.tx() as (db,c):
             db.execute("UPDATE config SET enabled=? WHERE slot=1",(int(enabled),))
             db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(now(),"enabled" if enabled else "disabled","local-operator"))
+    def stamp(self,db):return now()
+    def stop_overrun(self,db):
+        db.execute("UPDATE config SET enabled=0 WHERE slot=1")
+        db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(self.stamp(db),"reported_bound_exceeded","system"))
     def reserve(self,request_id,grant,subject,approver,route,model):
         if not all(isinstance(x,str) and 0<len(x)<=255 for x in (request_id,grant,route,model)):
             raise BudgetDenied("Invalid reservation identity")
         subject,approver=subject_hash(subject),subject_hash(approver)
-        stamp=now();day=stamp[:10]
         with self.tx() as (db,c):
+            stamp=self.stamp(db);day=stamp[:10]
             if not c["enabled"] or c["route"]!=route:raise BudgetDenied("Financial policy disabled or route mismatch")
             if db.execute("SELECT 1 FROM reservations WHERE id=?",(request_id,)).fetchone():
                 raise BudgetDenied("Reservation already used; no replay")
@@ -155,11 +162,10 @@ class Ledger:
         with self.tx() as (db,c):
             row=db.execute("SELECT reserved_microusd FROM reservations WHERE id=?",(request_id,)).fetchone()
             if not row:raise BudgetDenied("Unknown reservation")
-            db.execute("INSERT INTO outcomes VALUES(?,?,?,?,?,?)",(request_id,now(),status,prompt_tokens,completion_tokens,reported_microusd))
+            db.execute("INSERT INTO outcomes VALUES(?,?,?,?,?,?)",(request_id,self.stamp(db),status,prompt_tokens,completion_tokens,reported_microusd))
             if reported_microusd is not None and reported_microusd>row[0]:
                 exceeded=True
-                db.execute("UPDATE config SET enabled=0 WHERE slot=1")
-                db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(now(),"reported_bound_exceeded","system"))
+                self.stop_overrun(db)
         if exceeded:raise BudgetDenied("Provider reported charge above bound; ledger disabled")
     def summary(self):
         with self.tx() as (db,c):
@@ -174,7 +180,14 @@ def configured():
     # This is operator attestation, not automatic verification of persistent storage.
     if os.getenv("AGENTS365_PERSISTENT_LEDGER_CONFIRMED")!="1":
         raise BudgetDenied("Persistent storage not confirmed")
-    return Ledger(os.getenv("AGENTS365_BUDGET_DB",""),os.getenv("AGENTS365_BUDGET_LEDGER_ID",""))
+    backend=os.getenv("AGENTS365_BUDGET_BACKEND","sqlite")
+    identity=os.getenv("AGENTS365_BUDGET_LEDGER_ID","")
+    if backend=="postgres":
+        from postgres_budget import PostgresLedger
+        return PostgresLedger(os.getenv("AGENTS365_BUDGET_POSTGRES_DSN",""),identity)
+    if backend!="sqlite":raise BudgetDenied("Unknown budget backend")
+    if os.getenv("RENDER")=="true":raise BudgetDenied("Hosted Render requires external ledger")
+    return Ledger(os.getenv("AGENTS365_BUDGET_DB",""),identity)
 
 def main():
     parser=argparse.ArgumentParser(description="Trusted local operator only; no automatic ledger reset")

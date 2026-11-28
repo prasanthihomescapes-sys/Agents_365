@@ -40,3 +40,5 @@ UTC timestamps from platform logs; policy emits event, opaque request ID and tru
 References: https://docs.streamlit.io/develop/api-reference/user/st.login and https://render.com/docs/configure-environment-variables.
 
 FIN-001 candidate additionally requires immutable admin subject pin, durable financial ledger and enabled ledger control. Missing store denies inference. Approval lifecycle is still volatile; ledger records approving identity at each reservation. See [financial policy](FINANCIAL_POLICY.md).
+
+FIN-002 adds TLS-verified external PostgreSQL with separately scoped runtime and operator roles; hosted configuration pending. See [external ledger](POSTGRES_FINANCIAL_POLICY.md).
