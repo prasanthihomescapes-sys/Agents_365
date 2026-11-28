@@ -41,3 +41,6 @@ Record static whole-codebase findings and sequenced remediation. Preserve green 
 
 ## FIN-001 — 2026-11-28 (unreleased)
 Durable single-host financial reservations, count and conservative monetary caps, reported usage/outcome records, persistent kill switch and admin subject pin requirement; independent reviewer contract. Pending new CI and review, no paid provisioning.
+
+## FIN-002 — 2026-11-28 (unreleased)
+External PostgreSQL financial ledger, explicit owner bootstrap, scoped runtime role, transaction-level lock and required disposable DB tests; no provisioning.

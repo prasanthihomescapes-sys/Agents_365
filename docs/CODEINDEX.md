@@ -192,3 +192,10 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/tests/test_financial_policy.py`: concurrency/restart, monetary cap, replay and stop tests.
 - `docs/FINANCIAL_POLICY.md`: provisioning and residual financial risk.
 - `docs/engineering/REVIEWER_CONTRACT.md`: independent review role and restrictions.
+
+## FIN-002 additions
+- `orchestrator/postgres_budget.py`: external ledger transport and transaction lock; shared financial admission, no runtime DDL.
+- `orchestrator/sql/financial_policy.sql`: owner-only schema, immutable history and stop function.
+- `orchestrator/sql/runtime_grants.sql`: scoped runtime permissions.
+- `orchestrator/tests_pg/test_postgres_budget.py`: real disposable PostgreSQL integration tests.
+- `docs/POSTGRES_FINANCIAL_POLICY.md`: hosted setup and residual risks.
