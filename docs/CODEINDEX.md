@@ -199,3 +199,9 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/sql/runtime_grants.sql`: scoped runtime permissions.
 - `orchestrator/tests_pg/test_postgres_budget.py`: real disposable PostgreSQL integration tests.
 - `docs/POSTGRES_FINANCIAL_POLICY.md`: hosted setup and residual risks.
+
+## SEC-002 additions
+- `orchestrator/security_audit.py`: durable lifecycle validation and current claim evidence.
+- `orchestrator/sql/security_audit.sql`: explicit owner migration and append-only runtime access.
+- `orchestrator/tests/test_security_audit.py`: lifecycle and denial tests.
+- `docs/SECURITY_AUDIT.md`: security audit operation and limitations.

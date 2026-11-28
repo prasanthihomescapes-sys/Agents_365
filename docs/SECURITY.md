@@ -42,3 +42,5 @@ References: https://docs.streamlit.io/develop/api-reference/user/st.login and ht
 FIN-001 candidate additionally requires immutable admin subject pin, durable financial ledger and enabled ledger control. Missing store denies inference. Approval lifecycle is still volatile; ledger records approving identity at each reservation. See [financial policy](FINANCIAL_POLICY.md).
 
 FIN-002 adds TLS-verified external PostgreSQL with separately scoped runtime and operator roles; hosted configuration pending. See [external ledger](POSTGRES_FINANCIAL_POLICY.md).
+
+SEC-002 requires explicit authorization audit migration and a current durable claim before reservation. See [security audit](SECURITY_AUDIT.md).

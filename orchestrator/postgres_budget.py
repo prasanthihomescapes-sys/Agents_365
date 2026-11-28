@@ -70,6 +70,9 @@ class PostgresLedger(Ledger):
         except psycopg.Error as exc:
             raise BudgetDenied("External ledger transaction failed") from exc
         finally:conn.close()
+    def install_security_audit(self):
+        with self.tx() as (db,c):
+            db.conn.execute((Path(__file__).with_name("sql")/"security_audit.sql").read_text())
     def stamp(self,db):
         return db.execute("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || '+00:00'").fetchone()[0]
     def stop_overrun(self,db):
@@ -100,7 +103,7 @@ def main():
     init.add_argument("--route",choices=("openrouter-free","scoped-proxy"),required=True)
     for field in ("daily-calls","lifetime-calls","per-call-microusd","daily-microusd","lifetime-microusd"):
         init.add_argument("--"+field,type=int,required=True)
-    for name in ("status","enable","disable"):
+    for name in ("status","enable","disable","install-security-audit"):
         cmd=sub.add_parser(name);cmd.add_argument("--identity",required=True)
     a=p.parse_args()
     dsn=os.getenv("AGENTS365_BUDGET_ADMIN_DSN","")
@@ -110,6 +113,7 @@ def main():
         print(json.dumps({"ledger_identity":ledger.identity,**ledger.summary()}))
     else:
         ledger=PostgresLedger(dsn,a.identity)
-        if a.command!="status":ledger.set_enabled(a.command=="enable")
+        if a.command=="install-security-audit":ledger.install_security_audit()
+        elif a.command!="status":ledger.set_enabled(a.command=="enable")
         print(json.dumps(ledger.summary()))
 if __name__=="__main__":main()

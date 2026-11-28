@@ -28,3 +28,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-015 | 2026-11-28 | Reserve budget durably before inference; never refund uncertain charges; fail closed on missing storage | Protect owner funds across restart and concurrency | Candidate; hosted durability and provider cap pending |
 
 | ADR-016 | 2026-11-28 | External PostgreSQL for hosted financial ledger; retain SQLite locally | Durable cross-instance admission without Render disk | Candidate; actual hosted TLS/DB and independent review pending |
+
+| ADR-017 | 2026-11-28 | Persist authorization lifecycle and require claimed evidence at financial reservation | Auditability and fail closed | Candidate; no session restoration |
