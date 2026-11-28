@@ -121,3 +121,6 @@ Dinnu251 reviewed PRs #1–#6; SEC-003 c9b7f2a passed 88 tests (release run 4613
 
 ## CP-017 — 2026-11-28
 SEC-004A exact head 586e97dfa2b6621a5fc0d7785455901c17fbd88c: 89 tests, four successful CI runs (46165137157 inspected). INT-001A head 1e31bfb3fb2c2d2622e3b7f502b39b6f15bac6ea: 92 tests (46165245581 inspected). Both PRs ready and reviewer requested. Owner agreed Neon Free target. SEC-004B candidate; no real DB created or migrated.
+
+## CP-020 — 2026-11-29
+REL-002A on verified PR #10. Owner required resilience and frontend isolation. Added public projection and crash tests; fresh CI pending. Neon free project and nonprivileged roles exist; no schema migration, credentials or live deployment.

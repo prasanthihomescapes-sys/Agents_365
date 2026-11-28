@@ -36,3 +36,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-019 | 2026-11-28 | Move hosted reservation and event validation into scoped PostgreSQL functions; pin admin and block truncate | F-04/F-06 | Candidate; independent actor authentication still required |
 
 | ADR-021 | 2026-11-28 | Separate PostgreSQL owner, approval and execution identities; Neon Free target | Protect financial authorization from public runtime credential | Candidate; real provisioning and verification pending |
+
+| ADR-024 | 2026-11-29 | Operational resilience and no frontend backend exposure are mandatory release gates | Owner mandate | Candidate; hosted pentest, TLS and distributed controls pending |

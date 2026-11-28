@@ -1,7 +1,7 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 from uuid import uuid4
 import os
-import hashlib
+import logging
 import streamlit as st
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
@@ -9,8 +9,9 @@ from inference_broker import enabled as live_enabled
 from access_policy import POLICY,Denied,verified_principal,administrator
 from demo_service import DEMO
 from resource_policy import ResourceBusy
+from public_view import public_outcome
 
-st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
+st.set_page_config(page_title="Agents_365",page_icon="📋",layout="wide")
 st.title("Agents_365")
 st.caption("Personal and business productivity · Independent evaluation · Draft-only")
 try:
@@ -51,39 +52,14 @@ else:
         st.rerun()
     if oidc_configured and not st.user.is_logged_in:
         st.button("Sign in with Google",on_click=st.login,key="guest_google")
-if administrator(principal):
-    with st.expander("Super-admin approval queue",expanded=True):
-        rows=POLICY.pending(principal)
-        if not rows:st.caption("No active requests.")
-        external=os.getenv("AGENTS365_BUDGET_BACKEND")=="postgres"
-        if external:st.info("Hosted decisions are made using the separate trusted approval operator, not this dashboard.")
-        for req in rows:
-            rid=req["id"]
-            st.text(req["email"]+" · "+req["state"])
-            if external:
-                st.text("Grant: "+rid)
-                continue
-            left,right=st.columns(2)
-            try:
-                if req["state"]=="pending":
-                    if left.button("Approve one live run",key="approve_"+rid):
-                        POLICY.decide(principal,rid,True);st.rerun()
-                    if right.button("Reject",key="reject_"+rid):
-                        POLICY.decide(principal,rid,False);st.rerun()
-                elif left.button("Revoke",key="revoke_"+rid):
-                    POLICY.revoke(principal,rid);st.rerun()
-            except Denied:
-                st.error("Request is no longer actionable.")
-        st.button("Refresh approval queue",key="refresh_admin")
 
 st.info("Public sandbox: fictional fixtures only. Default runs use deterministic transport. Optional guarded live inference is explicitly labelled. No account access or external actions.")
-st.caption("Executive workflow: LangChain prompt → transport → JSON parser | LangGraph extract → verify → retry or draft | independent rubric and owner review.")
+st.caption("Reviewed fictional outcomes and draft suggestions. No external actions.")
 edition=st.selectbox("Edition",list(EDITIONS),index=3)
 if st.session_state.get("edition")!=edition:
     st.session_state["edition"]=edition
     st.session_state["disabled"]=[]
     st.session_state["results"]={}
-    st.session_state["grades"]={}
 disabled=st.session_state["disabled"]
 st.subheader("Agent availability")
 cols=st.columns(3)
@@ -100,8 +76,8 @@ if principal and live_enabled() and "executive-operations" in EDITIONS[edition]:
     if status in ("pending","approved","running","claimed"):
         st.text("Live request: "+status)
         if os.getenv("AGENTS365_BUDGET_BACKEND")=="postgres":
-            st.text("Grant: "+rid)
-            st.text("Subject fingerprint: "+hashlib.sha256(principal.subject.encode()).hexdigest())
+            st.text("Request reference: "+rid)
+            st.caption("Share this reference only with the designated approver. It does not grant access.")
         st.button("Refresh request status",key="refresh_request")
     elif st.button("Request live demo",key="request_live"):
         try:
@@ -119,14 +95,16 @@ if deterministic or live:
         with st.spinner("Preparing fictional drafts and independent grades…"):
             outcome=DEMO.run(edition,disabled,session=session,principal=principal,
                              live=live,request_id=rid)
-        st.session_state["results"]=outcome["results"]
-        st.session_state["grades"]=outcome["grades"]
+        st.session_state["results"]=public_outcome(outcome)
         st.session_state["fixture_cached"]=outcome["cached"]
         st.session_state["live_requested"]=live
     except ResourceBusy as exc:
         st.warning(f"Demo busy or request limit reached. Try again in {exc.retry_after} seconds. No new run started; any results below are from your last completed run.")
     except Denied:
-        st.error("Live approval expired or was revoked. No model request authorized.")
+        st.error("Request unavailable. Please request approval again if needed.")
+    except Exception:
+        logging.getLogger("agents365.public").error("Demo request failed")
+        st.error("Unable to complete the request. Please try again later.")
 results=st.session_state["results"]
 if results:
     st.caption("Last run: guarded live executive inference requested." if st.session_state.get("live_requested") else "Last run: deterministic fixtures. Toggle controls and rerun to demonstrate isolation.")
@@ -142,16 +120,10 @@ if results:
             for name,row in results.items():
                 if CASES[name][0]!=domain:continue
                 with st.expander(name.replace("-"," ").title(),expanded=True):
-                    st.write("State:",row["state"])
-                    if row["result"] is not None:
-                        if name=="executive-operations":
-                            meeting=row["result"]["meeting"]
-                            st.markdown("**Draft meeting minutes**")
-                            st.text(meeting["minutes"])
-                            st.markdown("**Draft follow-up email**")
-                            st.code(meeting["email"],language=None)
-                        st.json(row["result"])
-                    if row["error"]:st.text("Reason: "+str(row["error"]))
-                    if st.session_state["grades"][name]:st.json(st.session_state["grades"][name])
+                    st.write("Status:",{"review":"Draft ready","blocked":"Unavailable by selection","unavailable":"Unable to complete"}[row["state"]])
+                    for label,value in row["metrics"]:
+                        st.text(f"{label}: {value}")
+                    if row["drafts"]:
+                        st.markdown("**Fictional meeting follow-up draft**")
+                        for line in row["drafts"]:st.text(line)
     st.caption("Results remain drafts. This sandbox does not auto-approve outputs.")
-st.markdown("[Source and architecture](https://github.com/prasanthihomescapes-sys/Agents_365)")

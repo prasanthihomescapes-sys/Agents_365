@@ -93,6 +93,12 @@ def dashboard():
     require(not a.exception,"Dashboard overload interaction failed")
     require(any("Try again in 7 seconds" in w.value for w in a.warning),"Overload feedback missing")
     require({m.label:m.value for m in a.metric}==values,"Overload changed previous results")
+    with patch.object(DEMO,"run",side_effect=RuntimeError("PRIVATE_BACKEND_ERROR_SENTINEL")):
+        a.button(key="run_fixture").click().run()
+    require(not a.exception,"Unexpected error leaked to public dashboard")
+    require(any("Unable to complete the request" in e.value for e in a.error),"Generic error feedback missing")
+    require(not any("PRIVATE_BACKEND_ERROR_SENTINEL" in str(e.value) for e in a.error),"Backend error disclosed")
+    require(not a.json,"Raw backend JSON rendered")
     a.checkbox(key="enterprise:life-management").uncheck().run()
     a.button(key="run_fixture").click().run()
     require(not a.exception,"Dashboard adapter control failed")

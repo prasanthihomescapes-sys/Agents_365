@@ -225,3 +225,6 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/sql/separate_authority.sql`: role split and approval trigger.
 - `orchestrator/approval_operator.py`: trusted PC-only decision CLI.
 - `access_policy.py`, `security_audit.py`, `dashboard.py`: external decision refresh and hosted UI boundary.
+
+## REL-002A
+`public_view.py` bounded public presentation contract, `dashboard.py` safe rendering, `tests/test_public_view.py` and `tests/test_crash_recovery.py` boundary and abrupt-exit regressions, `scripts/release_check.py` browser smoke.

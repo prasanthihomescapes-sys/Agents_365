@@ -89,3 +89,6 @@ PostgreSQL v2 DB functions validate authorization transitions and atomic claim-l
 
 ## SEC-004B candidate
 Separate SQL approval identity, public runtime and schema owner; hosted browser refreshes independent decision. See [separate approval authority](SEPARATE_APPROVAL.md).
+
+## REL-002A candidate
+Server-side public view projection separates user-facing fictional data from operational objects. Real crash regression and hosted release gates defined in [reliability contract](RELIABILITY_SECURITY_GATES.md).
