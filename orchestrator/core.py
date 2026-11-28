@@ -80,6 +80,7 @@ class Orchestrator:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
         self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
+        os.chmod(path, 0o600)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -217,10 +218,10 @@ class Orchestrator:
         with self.tx():
             cur=self.db.execute("""UPDATE tasks SET status=?,route_key=?,agent=?,mode=?,rule_id=?,output=?,
                 evaluation=?,elapsed_ms=?,error=?,finished=?,lease=NULL,expires=NULL
-                WHERE id=? AND lease=? AND status='running'""",
+                WHERE id=? AND lease=? AND status='running' AND expires>?""",
                 (status,route_key,agent,mode,rule_id,encode(output) if output is not None else None,
                  encode(evaluation) if evaluation is not None else None,elapsed,error,time.time(),
-                 task["id"],task["lease"]))
+                 task["id"],task["lease"],time.time()))
             if cur.rowcount != 1:
                 raise RuntimeError("Lost lease; stale result discarded")
             self.event("execution",task=task["id"],agent=agent,mode=mode,status=status,elapsed_ms=elapsed,error=error)
