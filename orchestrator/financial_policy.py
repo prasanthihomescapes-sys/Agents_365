@@ -172,8 +172,8 @@ class Ledger:
             total,reserved=db.execute("SELECT count(*),coalesce(sum(reserved_microusd),0) FROM reservations").fetchone()
             uncertain=db.execute("SELECT count(*) FROM reservations r LEFT JOIN outcomes o ON o.reservation_id=r.id WHERE o.status IS NULL OR o.status='uncertain'").fetchone()[0]
             reported,reported_count=db.execute("SELECT coalesce(sum(reported_microusd),0),count(reported_microusd) FROM outcomes").fetchone()
-            return {"enabled":bool(c["enabled"]),"route":c["route"],"calls_reserved":total,"reserved_microusd":reserved,
-                "reported_microusd":reported,"reported_cost_count":reported_count,"uncertain_calls":uncertain,
+            return {"enabled":bool(c["enabled"]),"route":c["route"],"calls_reserved":total,"reserved_microusd":int(reserved),
+                "reported_microusd":int(reported),"reported_cost_count":reported_count,"uncertain_calls":uncertain,
                 "daily_calls":c["daily_calls"],"lifetime_calls":c["lifetime_calls"],"lifetime_microusd":c["lifetime_microusd"]}
 
 def configured():

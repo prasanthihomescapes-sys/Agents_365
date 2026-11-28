@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from financial_policy import BudgetDenied
 from postgres_budget import PostgresLedger,connect
 
@@ -15,6 +16,10 @@ RUNTIME=os.environ.get("AGENTS365_CI_PG_RUNTIME","")
 class PgTests(unittest.TestCase):
     def setUp(self):
         if os.environ.get("AGENTS365_DISPOSABLE_PG_TEST")!="1":raise RuntimeError("Disposable CI database required")
+        for dsn,user in ((ADMIN,"postgres"),(RUNTIME,"agents365_budget_runtime")):
+            opts=conninfo_to_dict(dsn)
+            if (opts.get("host"),opts.get("port"),opts.get("dbname"),opts.get("user"))!=("127.0.0.1","5432","agents365_ci",user) or any(k in opts for k in ("service","hostaddr","options","servicefile")):
+                raise RuntimeError("Refusing nonlocal or unexpected test connection")
         with psycopg.connect(ADMIN,autocommit=True) as db:
             if db.execute("SELECT current_database()").fetchone()[0]!="agents365_ci":
                 raise RuntimeError("Wrong database; refusing destructive test setup")
@@ -37,6 +42,8 @@ class PgTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             self.assertEqual(sum(pool.map(call,range(12))),4)
         self.assertEqual(self.runtime.summary()["reserved_microusd"],40)
+        import json
+        self.assertEqual(json.loads(json.dumps(self.runtime.summary()))["reserved_microusd"],40)
         self.assertEqual(self.runtime.summary()["uncertain_calls"],4)
         with self.assertRaises(BudgetDenied):self.reserve(99)
     def test_runtime_cannot_enable_or_delete(self):
