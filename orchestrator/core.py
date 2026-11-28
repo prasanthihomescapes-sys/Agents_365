@@ -12,8 +12,9 @@ from typing import Callable
 from jsonschema import validate
 
 from evals.gates import ExecutionGate, grade
+from gateway import ProcessAdapter, AdapterStopped
 
-POLICY_VERSION = "2"
+POLICY_VERSION = "3"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
@@ -97,6 +98,10 @@ class Orchestrator:
           lease TEXT, expires REAL, created REAL NOT NULL, finished REAL,
           route_key TEXT, agent TEXT, mode TEXT, output TEXT, evaluation TEXT, elapsed_ms INTEGER,
           error TEXT, rule_id INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS adapter_controls (
+          agent TEXT PRIMARY KEY, enabled INTEGER NOT NULL, generation INTEGER NOT NULL,
+          reason TEXT NOT NULL, changed REAL NOT NULL
         );
         CREATE TABLE IF NOT EXISTS submissions (
           idem TEXT PRIMARY KEY, input_hash TEXT NOT NULL, task_id INTEGER NOT NULL REFERENCES tasks(id)
@@ -193,11 +198,32 @@ class Orchestrator:
             self.event("claimed", task=row["id"])
             return dict(self.db.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone())
 
+    def adapter_generation(self,agent):
+        row=self.db.execute("SELECT enabled,generation FROM adapter_controls WHERE agent=?",(agent,)).fetchone()
+        return (bool(row["enabled"]),row["generation"]) if row else (True,0)
+
+    def set_adapter(self,agent,enabled,owner,reason):
+        if agent not in self.registry.entries or type(enabled) is not bool or not owner or not reason:
+            raise ValueError("Known agent, owner and reason required")
+        with self.tx():
+            _,generation=self.adapter_generation(agent)
+            self.db.execute("INSERT OR REPLACE INTO adapter_controls VALUES (?,?,?,?,?)",
+                            (agent,int(enabled),generation+1,reason,time.time()))
+            self.event("adapter_control",agent_identity=f"{self.client}/{agent}"
+            enabled,generation=self.adapter_generation(agent)
+            if not enabled: raise AdapterStopped("disabled"),enabled=enabled,generation=generation+1,owner=owner,reason=reason)
+            if not enabled:
+                for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'",(agent,)).fetchall():
+                    self._revoke(row["id"],"adapter_disabled")
+
+    def adapter_status(self):
+        return [{"agent":a,"enabled":self.adapter_generation(a)[0],"generation":self.adapter_generation(a)[1]} for a in sorted(self.registry.entries)]
+
     def route(self, task):
         payload = json.loads(task["payload"])
-        candidates = self.registry.eligible(task["kind"],payload)
+        candidates = [a for a in self.registry.eligible(task["kind"],payload) if self.adapter_generation(a)[0]]
         if not candidates:
-            raise ValueError("No eligible agent")
+            raise AdapterStopped("No enabled eligible agent")
         key = fingerprint([POLICY_VERSION, task["kind"],
                            [self.registry.entries[i][0].manifest() for i in candidates]])
         rule = self.db.execute("SELECT id,agent FROM rules WHERE route_key=? AND status='active'", (key,)).fetchone()
@@ -223,6 +249,7 @@ class Orchestrator:
         status,error="failed","execution_error"
         max_attempts=2
         plan=None
+        generation=None
         try:
             route_key,agent,mode,rule_id = self.route(task)
             contract,handler,evaluator = self.registry.entries[agent]
@@ -234,7 +261,7 @@ class Orchestrator:
             plan={"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,
                   "input_hash":task["input_hash"],"contract_hash":fingerprint(contract.manifest()),
                   "policy_version":POLICY_VERSION,"rubric_version":contract.rubric_version,
-                  "steps":list(contract.steps),"effects":list(contract.effects),
+                  "steps":list(contract.steps),"effects":list(contract.effects),"adapter_generation":generation,
                   "max_seconds":contract.max_seconds,"max_attempts":contract.max_attempts,
                   "output_schema":contract.output_schema,"success_metric":contract.success_metric}
             with self.tx():
@@ -247,7 +274,13 @@ class Orchestrator:
             def record(event):
                 with self.tx():
                     self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,**event)
-            gate=ExecutionGate(plan,record,{"execute":handler})
+            def permitted():
+                return self.adapter_generation(agent)==(True,generation) and self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",(task["id"],task["lease"],time.time())).fetchone() is not None
+            def invoke(payload):
+                if not permitted(): raise AdapterStopped("disabled or stale lease")
+                if isinstance(handler,ProcessAdapter): return handler.invoke(payload,permitted)
+                return handler(payload)  # trusted in-process test fixtures only
+            gate=ExecutionGate(plan,record,{"execute":invoke})
             output=gate.execute("execute",payload)
             evaluation=grade(contract,plan,gate.actual,payload,output,evaluator)
             if not gate.complete():
@@ -262,10 +295,15 @@ class Orchestrator:
             error=type(exc).__name__
             output=None
             evaluation={"passed":False,"score":0,"error":error} if plan else None
-            if task["attempts"] < max_attempts:
+            if isinstance(exc,AdapterStopped):
+                status="blocked"
+            elif task["attempts"] < max_attempts:
                 status="queued"
         elapsed=int((time.monotonic()-started)*1000)
         with self.tx():
+            if agent and generation is not None and self.adapter_generation(agent)!=(True,generation):
+                status,error,output="blocked","AdapterStopped",None
+                evaluation={"passed":False,"score":0,"error":error}
             if plan and evaluation is not None:
                 self.db.execute("INSERT INTO attempt_grades VALUES (?,?,?,?,?,?)", (task["id"],task["attempts"],plan["agent_identity"],evaluation["score"],encode(evaluation),time.time()))
             cur=self.db.execute("""UPDATE tasks SET status=?,route_key=?,agent=?,mode=?,rule_id=?,output=?,
@@ -277,7 +315,7 @@ class Orchestrator:
             if cur.rowcount != 1:
                 raise RuntimeError("Lost lease; stale result discarded")
             self.event("execution",task=task["id"],agent=agent,mode=mode,status=status,elapsed_ms=elapsed,error=error)
-            if rule_id and status in ("failed","queued"):
+            if rule_id and status in ("failed","queued","blocked"):
                 self._revoke(rule_id,"execution_failure")
         return task["id"]
 
@@ -288,6 +326,8 @@ class Orchestrator:
             t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not t or t["status"]!="review":
                 raise ValueError("Task is not awaiting review")
+            if accepted and not self.adapter_generation(t["agent"])[0]:
+                raise ValueError("Agent quarantined; output cannot be accepted")
             self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)",(task_id,int(accepted),reviewer,time.time()))
             self.db.execute("UPDATE tasks SET status=? WHERE id=?",("succeeded" if accepted else "rejected",task_id))
             self.event("reviewed",task=task_id,accepted=accepted,reviewer=reviewer)
