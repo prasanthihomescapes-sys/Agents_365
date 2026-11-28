@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from core import Orchestrator
 from adapters import registry,SAMPLE
+from workflow import advance
 
 def main():
     p=argparse.ArgumentParser()
@@ -18,6 +19,10 @@ def main():
     sub.add_parser("worker")
     sub.add_parser("metrics")
     sub.add_parser("contracts")
+    sub.add_parser("adapters")
+    s=sub.add_parser("adapter-control"); s.add_argument("agent"); s.add_argument("--enabled",action=argparse.BooleanOptionalAction,required=True); s.add_argument("--owner",required=True); s.add_argument("--reason",required=True)
+    s=sub.add_parser("advance"); s.add_argument("meeting_id",type=int); s.add_argument("--as-of",required=True)
+    sub.add_parser("grades")
     s=sub.add_parser("show"); s.add_argument("id",type=int)
     s=sub.add_parser("review"); s.add_argument("id",type=int); s.add_argument("--owner",required=True); s.add_argument("--accept",action=argparse.BooleanOptionalAction,required=True)
     s=sub.add_parser("propose"); s.add_argument("id",type=int)
@@ -35,6 +40,10 @@ def main():
         while True:
             if o.run_one() is None: time.sleep(2)
     elif a.command=="metrics": out=o.metrics()
+    elif a.command=="adapters": out=o.adapter_status()
+    elif a.command=="adapter-control": out=o.set_adapter(a.agent,a.enabled,a.owner,a.reason)
+    elif a.command=="advance": out=advance(o,a.meeting_id,a.as_of)
+    elif a.command=="grades": out=o.attempt_metrics()
     elif a.command=="contracts": out=[v[0].manifest() for v in reg.entries.values()]
     elif a.command=="show": out=o.get(a.id)
     elif a.command=="review": out=o.review(a.id,a.accept,a.owner)
