@@ -8,4 +8,4 @@ COPY orchestrator /app/orchestrator
 USER agent
 WORKDIR /app/orchestrator
 ENV PYTHONDONTWRITEBYTECODE=1
-ENTRYPOINT ["python","cli.py"]
+ENTRYPOINT ["python","client_cli.py"]
