@@ -36,3 +36,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-020 | 2026-11-28 | Conservative extractive meeting evidence and independent exact draft contract | F-01/F-12/AUD-08 | Candidate; semantic review remains mandatory |
 
 | ADR-022 | 2026-11-29 | Bind outputs to immutable attempt and recursively current parent evidence | AUD-06 | Candidate; explicit reissue, no silent reuse |
+
+| ADR-023 | 2026-11-29 | Freeze training and prospective holdout evidence; exact-content deduplication and current rule validation | AUD-07 | Candidate; no statistical or semantic independence claim |

@@ -89,3 +89,6 @@ Meeting evidence is complete-line and extractive lexical matching, plus independ
 
 ## INT-001B candidate
 Immutable attempt lineage binds build, contract, rubric, generation, input/output/grade and accepted parents. Workflow progression recursively rejects stale upstream evidence. See [workflow lineage](WORKFLOW_LINEAGE.md).
+
+## INT-002 candidate
+Frozen training and prospective holdout cohorts; exact content diversity and current immutable lineage gate deterministic routing rule promotion/reuse. See [learning evidence](LEARNING_EVIDENCE.md).
