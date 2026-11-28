@@ -1,0 +1,94 @@
+"""Clean, fail-closed release validation; run from any directory."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+ROOT=Path(__file__).resolve().parents[1]
+PY=sys.executable
+def run(args,cwd=ROOT,env=None,capture=False):
+    print("+", " ".join(map(str,args)),flush=True)
+    return subprocess.run(args,cwd=cwd,env=env,check=True,text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+def require(condition,message):
+    if not condition: raise RuntimeError(message)
+
+def preflight():
+    paths=run(["git","ls-files","-z"],capture=True).split("\0")
+    for rel in paths:
+        if not rel:continue
+        path=ROOT/rel
+        if path.suffix==".py":
+            compile(path.read_bytes(),str(path),"exec")
+        # These artifact classes must never be versioned.
+        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name!=".env",
+                "Forbidden tracked artifact: "+rel)
+    run([PY,"-m","pip","check"])
+
+def tests(directory):
+    run([PY,"-c",
+         "import unittest,sys; suite=unittest.defaultTestLoader.discover('tests'); "
+         "r=unittest.TextTestRunner(verbosity=2).run(suite); "
+         "sys.exit(0 if r.wasSuccessful() and not r.skipped and r.testsRun>0 else 1)"],
+         ROOT/directory)
+
+def smoke():
+    # Entirely synthetic, unique temporary client and fresh DB.
+    with tempfile.TemporaryDirectory(prefix="agents365-release-") as temp:
+        cwd=ROOT/"orchestrator"
+        base=[PY,"client_cli.py","--root",temp,"--client","release-ci","--edition","enterprise"]
+        fixtures=[("life-management","personal"),("personal-finance","personal"),("learning-growth","personal"),
+                  ("executive-operations","business"),("business-growth","business"),("business-operations","business")]
+        def cli(*args):return json.loads(run(base+list(args),cwd,capture=True))
+        for agent,domain in fixtures:
+            submitted=cli("sample",agent,"--occurrence","release-"+agent)
+            t=str(submitted["task"])
+            require(submitted["domain"]==domain,"wrong domain")
+            require(cli("sample",agent,"--occurrence","release-"+agent)==submitted,"duplicate signal")
+            require(str(cli("run",domain))==t,"wrong task claimed")
+            row=cli("show",domain,t)
+            require(row["status"]=="review",f"{agent}: expected review, got {row['status']}")
+            require(json.loads(row["evaluation"])["passed"] is True,agent+": evaluation failed")
+            cli("review",domain,t,"--owner","ci","--accept")
+            require(cli("show",domain,t)["status"]=="succeeded",agent+": acceptance failed")
+        cli("adapter-control","personal","personal-finance@1","--no-enabled","--owner","ci","--reason","fixture kill")
+        t=str(cli("sample","personal-finance","--occurrence","blocked")["task"])
+        cli("run","personal")
+        require(cli("show","personal",t)["status"]=="blocked","kill switch failed")
+        t=str(cli("sample","life-management","--occurrence","survivor")["task"])
+        cli("run","personal")
+        require(cli("show","personal",t)["status"]=="review","unrelated adapter failed")
+
+def dashboard():
+    from streamlit.testing.v1 import AppTest
+    a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
+    require(not a.exception,"Dashboard initial rendering failed")
+    a.button[0].click().run()
+    require(not a.exception,"Dashboard interaction failed")
+    values={m.label:m.value for m in a.metric}
+    require(str(values.get("Evaluated drafts"))=="6",f"Dashboard expected six drafts: {values}")
+    require(str(values.get("Other outcomes"))=="0","Unexpected dashboard failure")
+    print("Public dashboard smoke passed",flush=True)
+
+def main():
+    stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
+            ("orchestrator_tests",lambda:tests("orchestrator")),("cli_smoke",smoke),("dashboard_smoke",dashboard)]
+    evidence={"commit":run(["git","rev-parse","HEAD"],capture=True).strip(),
+              "started_utc":datetime.now(timezone.utc).isoformat(),"stages":{}}
+    dest=os.environ.get("RELEASE_EVIDENCE")
+    try:
+        for name,fn in stages:
+            try:fn()
+            except BaseException:
+                evidence["stages"][name]="failed"
+                raise
+            else:evidence["stages"][name]="passed"
+    finally:
+        evidence["finished_utc"]=datetime.now(timezone.utc).isoformat()
+        if dest:Path(dest).write_text(json.dumps(evidence,indent=2)+"\n")
+        print(json.dumps(evidence,indent=2))
+if __name__=="__main__":main()
