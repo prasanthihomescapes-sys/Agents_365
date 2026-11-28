@@ -1,0 +1,7 @@
+# INT-001A — meeting evidence integrity (candidate)
+
+The verifier accepts exactly one complete trimmed source line per item, requires all normalized text tokens to occur in the source line body (including multiplicity), requires exact speaker-label ownership when a plausible label exists, and checks contiguous deadline tokens. Exact item keys and kinds, bounded items and duplicate JSON-key rejection apply in the LCEL parser. Duplicate extracted items surface a validation issue rather than silent removal. The independent evaluator reconstructs the expected minutes/email from the accepted items and requires exact agreement, rather than checking only title prefixes.
+
+This is a conservative extractive policy, not semantic entailment: reordering, negation, meaning, attribution in dialogue, time interpretation and omissions may still require human review. A valid paraphrase may be rejected. Non-fixture results remain drafts and must not trigger real actions. No claim of general accuracy or completeness; no private hosted data. Legacy meeting rubric version 3 and executive domain version 2 invalidate old evidence for the changed contract where version checks apply. Whole-orchestrator evidence lineage is separate work.
+
+Acceptance: reject the fabricated action with a one-character quote reproduced in independent review; reject invented action with a full quote, partial owner/deadline, duplicate keys/items, malformed items and tampered minutes/email; preserve golden demo and retry path. No live inference or provider change.

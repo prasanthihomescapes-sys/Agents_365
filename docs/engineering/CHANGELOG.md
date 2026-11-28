@@ -56,3 +56,6 @@ existing approval/audit/budget gates retained. Add concurrency, cache, authoriza
 and interactive regressions plus resource operating guide. No prior head changed,
 merge, deployment, live activation, secret read or paid provisioning. Exact fresh
 CI evidence and independent qualifying review required.
+
+## INT-001A — 2026-11-28 (unreleased)
+Address F-01/F-12/AUD-08 with strict JSON/item validation, complete-line lexical grounding, duplicate detection and independent draft comparison. Fresh CI/review required.

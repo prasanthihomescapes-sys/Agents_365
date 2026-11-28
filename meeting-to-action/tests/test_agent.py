@@ -16,6 +16,17 @@ class TestWorkflow(unittest.TestCase):
     def test_fake_deadline(self):
         item={**SAMPLE_ITEMS[1],'deadline':'Monday'}
         self.assertFalse(verify({'transcript':SAMPLE,'items':[item]})['accepted'])
+    def test_fabricated_short_quote_and_full_line_hallucination(self):
+        for item in ({**SAMPLE_ITEMS[1],"text":"Wire 50000 USD","owner":"a","evidence":"a"},
+                     {**SAMPLE_ITEMS[1],"text":"Wire 50000 USD"},
+                     {**SAMPLE_ITEMS[1],"owner":"Ar"},
+                     {**SAMPLE_ITEMS[1],"deadline":"Fri"}):
+            with self.subTest(item=item):
+                self.assertFalse(verify({"transcript":SAMPLE,"items":[item]})["accepted"])
+    def test_duplicate_marks_validation_issue(self):
+        result=verify({"transcript":SAMPLE,"items":[SAMPLE_ITEMS[1],SAMPLE_ITEMS[1]]})
+        self.assertEqual(len(result["accepted"]),1)
+        self.assertTrue(result["issues"])
     def test_demo_rejects_custom(self):
         with self.assertRaises(ValueError): extract({'transcript':'Custom','demo':True})
     def test_graph(self):

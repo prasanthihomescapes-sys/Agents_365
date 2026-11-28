@@ -34,4 +34,4 @@ def evaluate(name,p,o):
               internal_eval("executive-briefing",{"records":rec,"flags":flags,"drafts":drafts,"unavailable":[]},o["brief"])["passed"]])
         else: ok=False
     except (KeyError,TypeError,ValueError): ok=False
-    return {"passed":bool(ok),"rubric":name+"@1","semantic_review_required":name=="executive-operations" and not p.get("demo",False)}
+    return {"passed":bool(ok),"rubric":name+("@2" if name=="executive-operations" else "@1"),"semantic_review_required":name=="executive-operations" and not p.get("demo",False)}

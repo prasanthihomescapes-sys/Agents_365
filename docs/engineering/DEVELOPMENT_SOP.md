@@ -69,3 +69,6 @@ an approved release use reviewed revert, retain ledgers and keep live disabled.
 Assumption: one Streamlit application process/instance; distributed deployment and
 edge limits need a separate design and owner approval. Independent review remains
 an outstanding release gate.
+
+## INT-001A — 2026-11-28
+Parallel independent branch on integrated PR #7 head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193. Address F-01/F-12 and AUD-08 meeting extraction/evaluation: complete line evidence, conservative lexical grounding, explicit speaker owner, strict JSON duplicate-key and item schema limits, independently verify generated draft text. Preserve deterministic fixture; nonfixture semantic review still required. No live calls, provider config, prior PR edits or deployment. Test known fabricated action and false draft, duplicate fields, owner mismatch, accepted fixture and correction. Independent review and exact CI required. Evidence lineage across general workflows remains separate INT-001B.

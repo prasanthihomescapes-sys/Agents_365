@@ -20,6 +20,11 @@ class ChainTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 with self.assertRaises(ValueError):
                     build_chain(lambda _:raw).invoke({"data":"fixture"})
+    def test_duplicate_json_keys_and_extra_fields_denied(self):
+        from chain import strict_json
+        for raw in ['{"items":[],"items":[]}', '{"items":[{"kind":"action","kind":"decision","text":"x","owner":"","deadline":"","evidence":"x"}]}',
+                    json.dumps({"items":[{**SAMPLE_ITEMS[0],"unexpected":True}]}),json.dumps({"items":[SAMPLE_ITEMS[0]]*101})]:
+            with self.subTest(raw=raw[:100]),self.assertRaises(ValueError):strict_json(raw)
     def test_graph_retries_after_unverified_evidence(self):
         bad={**SAMPLE_ITEMS[1],"evidence":"not present"}
         replies=[json.dumps({"items":[bad]}),json.dumps({"items":SAMPLE_ITEMS})]

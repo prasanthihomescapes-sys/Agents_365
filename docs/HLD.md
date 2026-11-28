@@ -83,3 +83,6 @@ fixture digest in its key, returning independent copies. See
 [resource protection](RESOURCE_PROTECTION.md) for exact bounds, test coverage and
 residual CPU/RAM, network, restart and multi-process limitations. CLI/legacy entry
 points remain owner-local and outside this public execution boundary.
+
+## INT-001A candidate
+Meeting evidence is complete-line and extractive lexical matching, plus independent draft reconstruction. Semantic correctness and completeness require human review. See [meeting evidence](MEETING_EVIDENCE.md).

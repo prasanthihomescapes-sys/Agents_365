@@ -1,5 +1,7 @@
 """Local-only meeting workflow. Transcript content is untrusted data."""
 from typing import TypedDict
+import re
+from collections import Counter
 from chain import extract_items
 from langchain_core.exceptions import OutputParserException
 
@@ -49,21 +51,46 @@ def extract(state: State):
         return {'items':[None], 'attempts':attempts}
 
 
+def words(text):
+    return re.findall(r"\w+",text.casefold())
+
+def literal_phrase(phrase,source):
+    needle=words(phrase)
+    hay=words(source)
+    return bool(needle) and any(hay[i:i+len(needle)]==needle for i in range(len(hay)))
+
+def grounded(item,lines):
+    quote=item["evidence"]
+    if quote not in lines or not quote:return False
+    speaker,sep,body=quote.partition(":")
+    # Only a plausible leading speaker label is treated as a label.
+    labeled=bool(sep and speaker.strip() and len(speaker)<=80 and re.fullmatch(r"[\w .'-]+",speaker))
+    body=body if labeled else quote
+    target=words(item["text"])
+    if not target or Counter(target)-Counter(words(body)):return False
+    owner=item["owner"]
+    if owner and (owner.casefold()!=speaker.strip().casefold() if labeled else not literal_phrase(owner,body)):
+        return False
+    if item["deadline"] and not literal_phrase(item["deadline"],body):return False
+    return True
+
 def verify(state: State):
     accepted, issues, seen = [], [], set()
     transcript=state['transcript'].strip()
+    lines={line.strip() for line in transcript.splitlines() if line.strip()}
     for i,item in enumerate(state.get('items',[])):
-        if not isinstance(item,dict) or any(not isinstance(item.get(f),str) for f in FIELDS):
+        if not isinstance(item,dict) or set(item)!=set(FIELDS) or any(not isinstance(item.get(f),str) for f in FIELDS):
             issues.append(f'Item {i+1}: invalid structure'); continue
         item={f:item[f].strip() for f in FIELDS}
         quote=item['evidence']
-        if item['kind'] not in ('action','decision','question') or not item['text'] or not quote or quote not in transcript:
+        if item['kind'] not in ('action','decision','question') or not item['text'] or not quote or quote not in lines:
             issues.append(f'Item {i+1}: missing exact source evidence or invalid item'); continue
-        if any(item[f] and item[f].casefold() not in quote.casefold() for f in ('owner','deadline')):
-            issues.append(f'Item {i+1}: owner or deadline not found in evidence'); continue
+        if not grounded(item,lines):
+            issues.append(f'Item {i+1}: wording, owner or deadline not grounded in complete evidence'); continue
         key=tuple(item[f] for f in FIELDS)
-        if key not in seen:
-            accepted.append(item); seen.add(key)
+        if key in seen:
+            issues.append(f'Item {i+1}: duplicate item'); continue
+        accepted.append(item); seen.add(key)
     return {'accepted':accepted,'issues':issues}
 
 

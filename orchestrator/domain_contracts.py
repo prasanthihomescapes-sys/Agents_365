@@ -33,5 +33,5 @@ def registry(edition,domain):
         d,kind,ins,outs=SPECS[name]
         if d!=domain:continue
         timeout=240 if name=="executive-operations" else 10
-        reg.register(Contract(name,"1",(kind,),ins,outs,"1","independently_verified_domain_outcome",max_seconds=timeout+5),ProcessAdapter(name,timeout),partial(evaluate,name))
+        reg.register(Contract(name,"2" if name=="executive-operations" else "1",(kind,),ins,outs,"2" if name=="executive-operations" else "1","independently_verified_domain_outcome",max_seconds=timeout+5),ProcessAdapter(name,timeout),partial(evaluate,name))
     return reg

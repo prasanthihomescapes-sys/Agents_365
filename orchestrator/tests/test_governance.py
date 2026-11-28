@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from core import Contract, Registry, Orchestrator
 from evals.gates import ExecutionGate, PlanViolation, grade
-from evals.meeting import GOLDEN_TRANSCRIPT, GOLDEN_ITEMS, FIELDS, evaluate
+from evals.meeting import GOLDEN_TRANSCRIPT, GOLDEN_ITEMS, FIELDS, evaluate, expected_drafts
 
 SCHEMA={"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}
 class GovernanceTests(unittest.TestCase):
@@ -38,7 +38,17 @@ class GovernanceTests(unittest.TestCase):
     def test_golden_detects_wrong_owner_missing_duplicate_and_false_summary(self):
         payload={"transcript":GOLDEN_TRANSCRIPT,"demo":True}
         items=[dict(zip(FIELDS,i)) for i in GOLDEN_ITEMS]
-        output={"accepted":items,"issues":[],"minutes":"# Draft meeting minutes","email":"Subject: Draft meeting follow-up"}
+        minutes,email=expected_drafts(items,[])
+        output={"accepted":items,"issues":[],"minutes":minutes,"email":email}
         self.assertTrue(evaluate(payload,output)["passed"])
         for bad in [items[:-1],items+[items[0]],[{**items[0],"text":"Untrue decision"}]+items[1:]]:
             self.assertFalse(evaluate(payload,{**output,"accepted":bad})["passed"])
+        self.assertFalse(evaluate(payload,{**output,"minutes":"# Draft meeting minutes","email":"Subject: Draft meeting follow-up"})["passed"])
+        self.assertFalse(evaluate(payload,{**output,"email":email.replace("Deliver the dashboard","Wire funds")})["passed"])
+    def test_nonfixture_false_evidence_and_owner_denied(self):
+        payload={"transcript":GOLDEN_TRANSCRIPT,"demo":False}
+        real=dict(zip(FIELDS,GOLDEN_ITEMS[1]))
+        for item in ({**real,"text":"Wire 50000 USD","evidence":"a","owner":"a"},
+                     {**real,"text":"Wire 50000 USD"},{**real,"owner":"Ar"},{**real,"deadline":"Fri"}):
+            minutes,email=expected_drafts([item],[])
+            self.assertFalse(evaluate(payload,{"accepted":[item],"issues":[],"minutes":minutes,"email":email})["passed"])
