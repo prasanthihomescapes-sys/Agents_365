@@ -57,3 +57,6 @@ Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda,
 
 ## INF-001 candidate trust boundary
 Optional fixed-fictional remote inference: adapter → host-owned loopback capability broker → approved OpenAI-compatible provider. Provider keys stay in host. Per-invocation/process quotas and provider quota required; no private data, no automatic fixture masquerading as live. See [setup](INFERENCE_SETUP.md).
+
+## INF-002 LiteLLM-first transport
+The host broker now invokes the pinned LiteLLM Python SDK, with OpenRouter free or scoped existing LiteLLM proxy; no additional service required for demo. Provider quotas and package integrity are release gates. Private local Ollama remains separate. See INFERENCE_SETUP.md.

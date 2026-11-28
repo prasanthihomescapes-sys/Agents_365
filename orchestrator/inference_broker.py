@@ -8,7 +8,7 @@ import os
 import secrets
 import threading
 from urllib.parse import urlsplit
-from urllib.request import Request,build_opener,ProxyHandler,HTTPRedirectHandler
+import re
 from evals.meeting import GOLDEN_TRANSCRIPT
 
 class BrokerUnavailable(RuntimeError): pass
@@ -27,14 +27,14 @@ def config():
     key=os.getenv("AGENTS365_INFERENCE_KEY")
     if not key:return None
     if provider=="openrouter":
-        return ("https://openrouter.ai/api/v1/chat/completions","openrouter/free",key)
+        return ("https://openrouter.ai/api/v1","openrouter/openrouter/free",key)
     if provider=="litellm":
         base=os.getenv("AGENTS365_INFERENCE_BASE","").rstrip("/")
         model=os.getenv("AGENTS365_INFERENCE_MODEL","")
         u=urlsplit(base)
-        if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or not model:
+        if u.scheme!="https" or not u.hostname or u.username or u.password or u.query or u.fragment or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",model):
             return None
-        return (base+"/chat/completions",model,key)
+        return (base,"openai/"+model,key)
     return None
 
 def enabled():return config() is not None
@@ -47,25 +47,29 @@ def reserve():
         if _count>=DAILY_CALLS:raise BrokerUnavailable("Process quota exhausted")
         _count+=1
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):return None
+def sdk_completion(**kwargs):
+    # Load only for opt-in live execution. Do not fetch remote model-cost metadata.
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"]="True"
+    os.environ["LITELLM_LOCAL_AUTOROUTER_PRESETS"]="True"
+    import litellm
+    litellm.telemetry=False
+    litellm.suppress_debug_info=True
+    return litellm.completion(**kwargs)
 
 def provider_request(cfg):
-    # The caller cannot select model, endpoint, message, or tools.
-    url,model,key=cfg
+    # No caller-controlled endpoint, model, tools, messages or fallback.
+    base,model,key=cfg
     prompt=("Return exactly one JSON object with key items, a list. Each item has string fields "
             "kind (action, decision or question), text, owner, deadline, evidence. "
             "Use exact full source lines for evidence; use empty owner/deadline when not explicit. "
             "Include all explicit decisions, actions and open questions. For action text use concise imperative "
             "wording; for decisions use past tense. No extra fields or markdown.")
-    data={"model":model,"messages":[{"role":"system","content":prompt},{"role":"user","content":GOLDEN_TRANSCRIPT}],
-          "temperature":0,"max_tokens":MAX_TOKENS,"stream":False}
-    req=Request(url,data=json.dumps(data).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
-    with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=15) as resp:
-        raw=resp.read(MAX_RESPONSE+1)
-    if len(raw)>MAX_RESPONSE:raise BrokerUnavailable("Response limit")
-    value=json.loads(raw)["choices"][0]["message"]["content"]
-    if not isinstance(value,str) or len(value.encode())>MAX_RESPONSE:raise BrokerUnavailable("Invalid response")
+    response=sdk_completion(model=model,api_base=base,api_key=key,
+        messages=[{"role":"system","content":prompt},{"role":"user","content":GOLDEN_TRANSCRIPT}],
+        temperature=0,max_tokens=MAX_TOKENS,stream=False,timeout=15,num_retries=0,max_retries=0)
+    value=response.choices[0].message.content
+    if not isinstance(value,str) or len(value.encode())>MAX_RESPONSE:
+        raise BrokerUnavailable("Invalid or oversized response")
     return value
 
 @contextmanager

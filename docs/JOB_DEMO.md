@@ -56,3 +56,5 @@ LangChain Core composes the extraction pipeline. LangGraph controls its state, e
 [Whole-codebase index and blast-radius analysis](CODEINDEX.md).
 
 Optional guarded live mode (candidate): [Inference setup](INFERENCE_SETUP.md). Default remains deterministic. Live provider and grade must be verified separately; no paid or private-data inference approved.
+
+INF-002 candidate: LangChain LCEL → host inference broker → LiteLLM SDK → approved provider. SDK is exercised by mocked CI; actual live inference remains unverified. Public fixtures stay the default.

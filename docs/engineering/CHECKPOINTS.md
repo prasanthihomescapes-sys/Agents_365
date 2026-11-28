@@ -14,3 +14,6 @@ For each candidate record commit, run URL, test counts, dependency manifest, kno
 
 ## CP-006 — 2026-11-28T04:10:27Z (job evidence)
 Candidate fdb920c6983a5165c430436b3f43ffe9f7c7f21a. [Full PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218246) verified 10 meeting + 19 orchestrator tests, all five release stages and no CI warning annotations in inspected logs. [Meeting PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218195) also passed. All four push/PR runs green. Not deployed. DX-001 documentation and check naming require fresh CI.
+
+## CP-008 — 2026-11-28T04:25:36Z
+INF-001 candidate 90843539c2b1ea52a9df427e7c83dd296fae01b9, [PR CI 46107387197](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46107387197): 10 meeting + 23 orchestrator tests and dashboard smoke passed. All four CI runs green. No live provider call or deployment. INF-002 requires new checks.

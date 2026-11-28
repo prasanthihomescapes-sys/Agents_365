@@ -31,6 +31,9 @@ flowchart TD
   CH --> LC["LangChain Core"]
   A --> LG["LangGraph"]
   CH --> M["Fixture or local Ollama"]
+  CH --> IB["inference_broker.py via loopback capability"]
+  GW --> IB
+  IB --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
   EV --> ME["evals/meeting.py"]
   EV --> EW["evals/workers.py"]
   UI --> GOLD["evals/golden_domains.py"]
@@ -167,3 +170,6 @@ Update this inventory and dependency/blast-radius map whenever adding, moving or
 - `orchestrator/inference_broker.py`: host-owned synthetic-only inference; shared host/process budget and provider availability are residual blast radius. Worker gets temporary loopback token, not provider key.
 - `orchestrator/tests/test_inference_broker.py`: mocked provider quota and access denial tests.
 - `docs/INFERENCE_SETUP.md`: opt-in secrets, provider quotas and live verification.
+
+## INF-002 impact
+SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and host inference broker can affect builds and host credentials; release review must inspect provenance, transitive inventory, quota and provider policy. No new source files. Existing broker tests cover SDK invocation and provider selection without network inference.

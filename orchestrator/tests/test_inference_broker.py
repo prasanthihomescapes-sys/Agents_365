@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-from inference_broker import broker,BrokerUnavailable,config
+from inference_broker import broker,BrokerUnavailable,config,provider_request,sdk_completion
 from evals.meeting import GOLDEN_TRANSCRIPT
 
 class BrokerTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class BrokerTests(unittest.TestCase):
                 self.assertEqual(provider.call_count,2)
     def test_free_provider_fixed(self):
         with patch.dict(os.environ,{"AGENTS365_LIVE_ENABLED":"1","AGENTS365_QUOTA_CONFIRMED":"1","AGENTS365_INFERENCE_KEY":"fixture-key","AGENTS365_INFERENCE_MODEL":"ignored"},clear=True):
-            self.assertEqual(config()[:2],("https://openrouter.ai/api/v1/chat/completions","openrouter/free"))
+            self.assertEqual(config()[:2],("https://openrouter.ai/api/v1","openrouter/openrouter/free"))
 
     def test_managed_live_lcel_and_langgraph_with_mock_provider(self):
         import tempfile
@@ -53,3 +53,40 @@ class BrokerTests(unittest.TestCase):
                 self.assertTrue(json.loads(row["evaluation"])["passed"])
                 self.assertEqual(provider.call_count,1)
             finally:c.close()
+
+    def test_sdk_transport_fixed_prompt_and_no_retries(self):
+        from types import SimpleNamespace
+        result=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"items":[]}'))])
+        with patch("inference_broker.sdk_completion",return_value=result) as complete:
+            self.assertEqual(provider_request(("https://openrouter.ai/api/v1","openrouter/openrouter/free","fixture-key")),'{"items":[]}')
+            kw=complete.call_args.kwargs
+            self.assertEqual(kw["model"],"openrouter/openrouter/free")
+            self.assertEqual(kw["api_base"],"https://openrouter.ai/api/v1")
+            self.assertEqual(kw["messages"][1]["content"],GOLDEN_TRANSCRIPT)
+            self.assertEqual(kw["num_retries"],0)
+            self.assertEqual(kw["max_retries"],0)
+            self.assertEqual(kw["timeout"],15)
+            self.assertEqual(kw["max_tokens"],1200)
+            self.assertFalse(kw["stream"])
+            self.assertNotIn("fallbacks",kw)
+            self.assertNotIn("tools",kw)
+    def test_proxy_requires_https_and_scoped_alias(self):
+        settings={"AGENTS365_LIVE_ENABLED":"1","AGENTS365_QUOTA_CONFIRMED":"1","AGENTS365_INFERENCE_KEY":"fixture-key","AGENTS365_INFERENCE_PROVIDER":"litellm","AGENTS365_INFERENCE_BASE":"https://proxy.example.invalid/v1","AGENTS365_INFERENCE_MODEL":"demo-free"}
+        with patch.dict(os.environ,settings,clear=True):
+            self.assertEqual(config()[:2],("https://proxy.example.invalid/v1","openai/demo-free"))
+            for invalid in ("http://proxy.example.invalid","https://u:p@proxy.example.invalid","https://proxy.example.invalid?key=x"):
+                os.environ["AGENTS365_INFERENCE_BASE"]=invalid
+                self.assertIsNone(config())
+            os.environ["AGENTS365_INFERENCE_BASE"]=settings["AGENTS365_INFERENCE_BASE"]
+            os.environ["AGENTS365_INFERENCE_MODEL"]="openrouter/paid"
+            self.assertIsNone(config())
+    def test_sdk_import_and_invocation(self):
+        # SDK installed and imported in CI; no provider network call.
+        with patch.dict(os.environ,{"LITELLM_LOCAL_MODEL_COST_MAP":"True","LITELLM_LOCAL_AUTOROUTER_PRESETS":"True","LITELLM_TELEMETRY":"False"}):
+            import litellm
+            from importlib.metadata import version
+            self.assertEqual(version("litellm"),"1.111.0")
+            with patch.object(litellm,"completion",return_value="sentinel") as complete:
+                self.assertEqual(sdk_completion(model="openrouter/openrouter/free",num_retries=0),"sentinel")
+                self.assertFalse(litellm.telemetry)
+                complete.assert_called_once_with(model="openrouter/openrouter/free",num_retries=0)

@@ -29,3 +29,6 @@ Add framework illustration, complete tracked-file index, code dependency and bla
 
 ## INF-001 — 2026-11-28 (unreleased)
 Optional synthetic-only inference broker, fixed free route or scoped LiteLLM alias; disabled by default. Mocked provider tests; no provider key or deployment.
+
+## INF-002 — 2026-11-28 (unreleased)
+Replace broker HTTP provider transport with pinned LiteLLM SDK, no implicit retries or fallback; add SDK import/transport and proxy policy tests. Record supply-chain risk and verification gate. Pending fresh CI and review.
