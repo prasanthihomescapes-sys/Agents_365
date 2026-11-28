@@ -48,3 +48,6 @@ Fail closed on permission or schema violations; no irreversible actions; 100% cr
 
 ## Maintenance
 See engineering/DEVELOPMENT_SOP.md, DECISIONS.md, CHANGELOG.md, CHECKPOINTS.md and LEARNING_KB.md. See RUNBOOK.md for operating procedures. Product scope in PRODUCT.md. Changes to architecture must supersede an ADR and update this document.
+
+## JD-001 framework composition
+Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda, strict JSON validation, JsonOutputParser) inside LangGraph's extract node; the graph validates evidence, conditionally retries at most twice, then drafts. Public fixtures use deterministic transport; private local inference uses fixed loopback Ollama, no redirects/proxies. Live inference remains unverified. The control plane independently grades returned results.

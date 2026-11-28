@@ -20,3 +20,6 @@ Unreleased changes are not production releases. UTC timestamps are tied to Git c
 
 ## RG-001 checkpoint — 2026-11-28T03:59:43Z
 Hardened CI verified green at 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d (24 tests, CLI/dashboard smoke). Follow-on maintenance: pin Node24-compatible checkout v5.0.0, setup-python v6.0.0 and upload-artifact v6.0.0 by full commit SHA in both workflows where applicable. New candidate requires fresh CI; no release claim.
+
+## JD-001 — 2026-11-28 (unreleased)
+Add explicit LangChain Core LCEL extraction, strict JSON parsing, mocked transport and correction-loop regression tests, and readable meeting draft panels. Full release CI and independent review required.

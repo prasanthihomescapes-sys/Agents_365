@@ -10,7 +10,8 @@ from domain_contracts import EDITIONS
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
 st.caption("Personal and business productivity · Independent evaluation · Draft-only")
-st.info("Public sandbox: fictional fixtures only. No account access, live LLM, notifications, payments or external actions.")
+st.info("Public sandbox: fictional fixtures only. LangGraph and LangChain LCEL execute with deterministic transport, not live LLM inference. No account access or external actions.")
+st.caption("Executive workflow: LangChain prompt → transport → JSON parser | LangGraph extract → verify → retry or draft | independent rubric and owner review.")
 edition=st.selectbox("Edition",list(EDITIONS),index=3)
 if st.session_state.get("edition")!=edition:
     st.session_state["edition"]=edition
@@ -56,7 +57,14 @@ if results:
                 if CASES[name][0]!=domain:continue
                 with st.expander(name.replace("-"," ").title(),expanded=True):
                     st.write("State:",row["state"])
-                    if row["result"] is not None:st.json(row["result"])
+                    if row["result"] is not None:
+                        if name=="executive-operations":
+                            meeting=row["result"]["meeting"]
+                            st.markdown("**Draft meeting minutes**")
+                            st.markdown(meeting["minutes"],unsafe_allow_html=False)
+                            st.markdown("**Draft follow-up email**")
+                            st.code(meeting["email"],language=None)
+                        st.json(row["result"])
                     if row["error"]:st.write("Reason:",row["error"])
                     if st.session_state["grades"][name]:st.json(st.session_state["grades"][name])
     st.caption("Results remain drafts. This sandbox does not auto-approve outputs.")

@@ -14,3 +14,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-008 | 2026-11-28 | Signal occurrence IDs plus idempotent queue submission | Preserve legitimate recurrences | Implemented, cross-source reconciliation pending |
 
 | ADR-009 | 2026-11-28 | Pin verified Node24-compatible GitHub Actions to full commit SHAs | Reproducible CI and deprecation remediation | Implementation proposed; fresh CI required |
+
+| ADR-010 | 2026-11-28 | LangChain LCEL inside LangGraph extraction; fixed loopback transport | Explicit framework experience without new external authority | Candidate; CI pending |

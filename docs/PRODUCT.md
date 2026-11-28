@@ -10,3 +10,5 @@ Every capability has a known-answer transaction and independent rubric. Exact fi
 
 ## Future roadmap
 P0: verified release pipeline, workload isolation, authenticated access and broker, independent eval deployment. P1: lineage, encrypted persistence, retention, read-only connectors and notifications. P2: private owner dashboard, onboarding and governed planning/crystallization. No production security claim until P0/P1 requirements are verified.
+
+Job demonstration: explicit LangChain LCEL and LangGraph integration in Executive Operations, public fictional fixture and local model option. Public demo does not perform live inference; live Ollama verification is pending.

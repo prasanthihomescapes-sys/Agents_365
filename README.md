@@ -16,3 +16,6 @@ Six outcome-oriented agents: Life Management, Personal Finance, Learning & Growt
 Personal and business domain databases are separate. Source authorization, true workload identities and hostile-code isolation are not yet complete. No autonomous external actions. v0.4 source committed; runtime verification and deployment confirmation pending.
 
 The [original meeting MVP](meeting-to-action/README.md) is retained for compatibility, not a separate managed agent in v0.4.
+
+## Job demo: LangGraph + LangChain Core (candidate)
+The executive workflow uses LangChain LCEL for prompts, transport and structured JSON, and LangGraph for state, evidence verification and bounded conditional retries. Public fixture uses deterministic transport; live local Ollama requires separate validation. See [job demo guide](docs/JOB_DEMO.md). Candidate not released until CI and review pass.
