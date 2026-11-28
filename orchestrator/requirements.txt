@@ -1,0 +1,2 @@
+-r ../meeting-to-action/requirements.txt
+jsonschema>=4.23,<5
