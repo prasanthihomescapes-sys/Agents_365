@@ -1,0 +1,14 @@
+# Architecture and engineering decision log (append-only by procedure)
+
+All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner approval and CI evidence are separate from authorship.
+
+| ID | Date | Decision | Rationale | Status |
+|---|---|---|---|---|
+| ADR-001 | 2026-11-28 | Client-owned control plane; draft-only actions | Least privilege and human authority | Approved |
+| ADR-002 | 2026-11-28 | Deterministic policy, LLM advisory planning | Prevent probabilistic authorization | Approved |
+| ADR-003 | 2026-11-28 | Six outcome agents, former meeting stages internal | Meaningful independent lifecycle | Approved |
+| ADR-004 | 2026-11-28 | Separate personal and business databases, edition allowlists | Reduce data exposure | Implemented application boundary; OS isolation pending |
+| ADR-005 | 2026-11-28 | Independent rubrics, pre-hoc plans, golden transactions | Prevent self-grading/confabulation | Partial implementation |
+| ADR-006 | 2026-11-28 | Isolated adapters, per-agent kill switches, generation fencing | Contain failures | Partial implementation |
+| ADR-007 | 2026-11-28 | Branch-first engineering; no merge/deploy until evidence | Earlier CI failures reached main | Approved procedure; platform enforcement pending |
+| ADR-008 | 2026-11-28 | Signal occurrence IDs plus idempotent queue submission | Preserve legitimate recurrences | Implemented, cross-source reconciliation pending |

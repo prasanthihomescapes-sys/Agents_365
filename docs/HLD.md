@@ -1,0 +1,50 @@
+# High-level design — Agents_365
+Version: 0.4 development baseline; recorded 2026-11-28. Status: architecture approved; production readiness not established.
+
+## Purpose and constraints
+Client-owned personal/business productivity runtime. Owner retains execution authority. Read authorized records, produce reminders/recommendations/drafts; no autonomous sends, payments, bookings or source modification. Six outcome agents, edition-based activation, dedicated client deployment.
+
+## Logical architecture
+```mermaid
+flowchart TD
+ S[Authorized source signals] --> B[Deterministic signal bus]
+ B --> P[Personal control plane and DB]
+ B --> W[Business control plane and DB]
+ P --> G[Scoped adapter gateway]
+ W --> G
+ G --> A[Six domain workers]
+ A --> E[Independent evaluation logic]
+ E --> R[Owner review and output]
+ E --> L[Audit and outcome ledger]
+ L --> C[Governed crystallization lab]
+ C --> P
+ C --> W
+ R --> U[Unified owner dashboard]
+```
+Current implementation: separate application databases and registries; common adapter code, subprocess workers, local evaluation code. Target: independent authenticated workload identities, per-domain isolated containers, external evaluator and capability broker. No cross-domain raw-data sharing.
+
+## Components
+| Component | Current responsibility | Target enhancement |
+|---|---|---|
+| Signal bus | Persistent source/occurrence keys, validation, replay-safe queue handoff | Authenticated connectors, cross-source reconciliation |
+| Control plane | Deterministic policy, contracts, task state, leases, pre-hoc plans, grades | HA scheduler, signed contracts, DAG and operation-level gates |
+| Adapter | Child process, timeout, kill switch, generation fencing | OS isolation, deny-by-default network, credentials broker, resource quotas |
+| Evaluation | Independent code, golden fixtures, schema/plan conformance | Separate evaluator deployment, signed regression gates, semantic holdouts |
+| Memory | Namespaced TTL and local state | Provenance, retention, encryption, contamination quarantine |
+| Crystallization | Experimental routing candidates, reviewed evidence, explicit promotion | Counterfactual evaluation, drift checks, safe fallback |
+| Dashboard | Fictional public demonstration | Authenticated private owner UI |
+
+## Agents and interfaces
+Six adapters: Life Management (reminders); Personal Finance (integer minor-unit summaries); Learning & Growth (progress); Executive Operations (five internal meeting workflows); Business Growth (pipeline); Business Operations (variance). Closed JSON schemas in domain_contracts.py. Each adapter receives a task payload only and returns structured JSON; no direct inter-agent calls. Edition allowlists in domain_contracts.py. Future agent requirements: versioned identity, schema, permission declaration, golden transaction, independent rubric, timeout, rollback and owner approval.
+
+## Execution and failure model
+Signal -> validate -> dedup -> queue -> route -> freeze plan -> execute through adapter -> evaluate -> owner review. Failed grades retry within budget. Kill switch blocks routing, invalidates generation, kills in-flight process when polled, rejects stale outputs. Mandatory dependency failure pauses its workflow; optional failures explicitly mark degraded results. Full provenance and requalification pending. Lease processing is at-least-once, not exactly-once; external actions remain prohibited.
+
+## Deployment and trust boundaries
+Local client CLI or dedicated Docker volume per client; separate personal/business DB files. Public Render dashboard uses fictional fixtures and temporary DBs only. No client credentials or private records in public hosting. Separate OS user/container boundaries and authenticated permissions required before real client rollout. Current SQLite data unencrypted; use encrypted storage and define retention. Owner labels are not authenticated principals.
+
+## Nonfunctional targets (proposed, not measured)
+Fail closed on permission or schema violations; no irreversible actions; 100% critical golden checks; no cross-domain reads through managed routing; bounded worker runtime; reproducible tests and auditable releases. Production SLOs and load/security tests pending.
+
+## Maintenance
+See engineering/DEVELOPMENT_SOP.md, DECISIONS.md, CHANGELOG.md, CHECKPOINTS.md and LEARNING_KB.md. See RUNBOOK.md for operating procedures. Product scope in PRODUCT.md. Changes to architecture must supersede an ADR and update this document.

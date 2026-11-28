@@ -1,0 +1,18 @@
+# Development and release standard
+
+## Definition of ready
+Declare change ID, scope, baseline commit, risk, acceptance tests, permitted files, rollback and owner decision. Record assumptions. Work only on isolated branch; no unrelated repository writes.
+
+## Definition of done
+1. Review actual diff against the plan; compile all tracked Python sources; check whitespace, dependencies, secret patterns, and unintended changes.
+2. Fresh environment, temporary data and fictional fixtures; run all tests (no silent skips), negative/adversarial tests, six-agent golden transactions, CLI and interactive dashboard smoke.
+3. Capture timestamped CI evidence (exact SHA, dependency versions, test results). Failure blocks promotion; fix on branch, rerun and record root cause. Do not weaken tests to obtain green status.
+4. Independent reviewer checks contracts, security, migration, data exposure, user-facing behavior and rollback.
+5. Require status checks and review on main via GitHub ruleset. Turn off Render automatic deploy or gate it on CI; do not deploy from development branches. These external settings must be verified separately.
+6. Merge only approved green candidate; verify merge SHA, deploy only that SHA, confirm Render live SHA, run smoke and record rollback SHA. Failed deployment: retain prior known-good version.
+7. Append decision/changelog/checkpoint/learning entries; maintain HLD and operating runbook.
+
+Security: no real customer data, keys or tokens in fixtures or CI artifacts. Use scoped service credentials; no autonomous writes to external business systems. Production security sign-off requires independently tested identities, container/network/filesystem isolation, encrypted storage, broker and evaluator separation, plus data retention.
+
+## Change declaration RG-001 — 2026-11-28
+Baseline 874c37e4727ca754183ee0304bebd327aedaf109. Scope: documentation, CI and release checks only. Acceptance: compile tracked Python, dependency check, all unit tests without skips, six golden CLI transactions and public dashboard smoke, recorded evidence. Rollback: close unmerged PR or revert its merge using normal review; no production data changes. Do not merge until checked.
