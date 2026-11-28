@@ -30,3 +30,7 @@ flowchart TD
 
 Deploy on [Streamlit Community Cloud](https://share.streamlit.io/) using repository `prasanthihomescapes-sys/Agents_365`, branch `main`, entry point `streamlit_app.py`. No secrets required. The hosted demo accepts no private transcript and does not invoke a model; custom transcript inference is local-only in the full application. Hosting has not yet been activated.
 
+
+## Adaptive Orchestrator — control plane (v0.1)
+
+[Architecture, contracts, queue, evaluation and isolated client deployment](orchestrator/README.md). The initial governed runtime integrates Meeting-to-Action; the existing public demo remains separate. Crystallization is gated by distinct reviewed outcomes, later holdout evidence and owner approval. CI configured; runtime verification pending.
