@@ -115,3 +115,6 @@ This evidence-only checkpoint update requires fresh CI on its own resulting SHA;
 the final head/merge evidence and remaining gates are maintained in PR #6's body
 without further code changes. Keep draft and live disabled pending actual review
 and all deployment, provider, identity and resource-isolation release gates.
+
+## CP-016 — 2026-11-28
+Integrated PR #7 head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 verified 88 tests and all release stages in run 46164426060. Independent cumulative review outstanding. INT-001A parallel branch on that baseline; fresh CI pending. No deployment or live inference.

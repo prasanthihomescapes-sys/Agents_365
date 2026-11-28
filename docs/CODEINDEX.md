@@ -216,3 +216,6 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/tests/test_demo_service.py`: fixed fixture/control isolation, fresh copies, failure exclusion, live/replay denial and overload preserving grants.
 - `docs/RESOURCE_PROTECTION.md`: limits, semantics, verification, residual risks and rollback.
 - `orchestrator/dashboard.py` uses the service and labels overload/cache outcomes; `scripts/release_check.py` adds interactive cache/overload/control smoke.
+
+## INT-001A
+`meeting-to-action/chain.py` strict parsing; `agent.py` complete-line verification; `orchestrator/evals/meeting.py` independent evidence and draft checks; executive contract/rubric versions updated; see `docs/MEETING_EVIDENCE.md`.
