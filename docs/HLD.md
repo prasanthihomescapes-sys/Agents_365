@@ -72,3 +72,14 @@ Financial admission uses a shared external PostgreSQL ledger (transaction lock, 
 
 ## SEC-002 candidate
 Durable authorization events and atomic claim-to-financial-reservation checks; session grants remain volatile. See [security audit](SECURITY_AUDIT.md).
+
+## SEC-003 candidate admission and deterministic cache
+Dashboard -> fixed-fixture demo service -> process/session/verified-subject
+admission -> immutable bounded deterministic cache OR approved uncached live run
+-> existing managed Client, adapter, evaluator and broker gates. Overload rejects
+immediately before DB/worker creation or grant consumption; cache hits remain
+rate limited. Cache contains only fictional passed results with controls and
+fixture digest in its key, returning independent copies. See
+[resource protection](RESOURCE_PROTECTION.md) for exact bounds, test coverage and
+residual CPU/RAM, network, restart and multi-process limitations. CLI/legacy entry
+points remain owner-local and outside this public execution boundary.

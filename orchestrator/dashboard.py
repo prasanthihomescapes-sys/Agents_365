@@ -1,14 +1,12 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
-import json
-import tempfile
-from contextlib import nullcontext
 from uuid import uuid4
 import streamlit as st
-from signal_bus import Client
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
 from inference_broker import enabled as live_enabled
 from access_policy import POLICY,Denied,verified_principal,administrator
+from demo_service import DEMO
+from resource_policy import ResourceBusy
 
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
@@ -107,33 +105,23 @@ elif principal:
     st.caption("Live inference is not enabled for this deployment or edition.")
 deterministic=st.button("Run fictional golden transactions",key="run_fixture",type="primary")
 if deterministic or live:
-    # Host-side authorization is also mandatory inside the broker.
     try:
-        grant_context=POLICY.activate(principal,session,rid) if live else nullcontext()
-        with grant_context:
-            results={}; grades={}
-            with st.spinner("Running registered adapters and independent grading…"):
-                with tempfile.TemporaryDirectory() as root:
-                    c=Client(root,"public-demo",edition)
-                    try:
-                        for name in EDITIONS[edition]:
-                            d,k,p,expected=CASES[name]
-                            if name=="executive-operations" and live:p={**p,"live":True}
-                            o=c.domains[d]
-                            if name in disabled:o.set_adapter(name+"@1",False,"demo-owner","sandbox simulation")
-                            t=c.publish(d,"fixture",str(uuid4()),k,p)
-                            o.run_one()
-                            row=o.get(t)
-                            results[name]={"state":row["status"],"result":json.loads(row["output"]) if row["output"] else None,"error":row["error"]}
-                            grades[name]=json.loads(row["evaluation"]) if row["evaluation"] else None
-                    finally:c.close()
-            st.session_state["results"]=results;st.session_state["grades"]=grades
-            st.session_state["live_requested"]=live
+        with st.spinner("Preparing fictional drafts and independent grades…"):
+            outcome=DEMO.run(edition,disabled,session=session,principal=principal,
+                             live=live,request_id=rid)
+        st.session_state["results"]=outcome["results"]
+        st.session_state["grades"]=outcome["grades"]
+        st.session_state["fixture_cached"]=outcome["cached"]
+        st.session_state["live_requested"]=live
+    except ResourceBusy as exc:
+        st.warning(f"Demo busy or request limit reached. Try again in {exc.retry_after} seconds. No new run started; any results below are from your last completed run.")
     except Denied:
         st.error("Live approval expired or was revoked. No model request authorized.")
 results=st.session_state["results"]
 if results:
     st.caption("Last run: guarded live executive inference requested." if st.session_state.get("live_requested") else "Last run: deterministic fixtures. Toggle controls and rerun to demonstrate isolation.")
+    if st.session_state.get("fixture_cached"):
+        st.caption("Reused verified fictional fixture results; no new agent execution.")
     a,b,c=st.columns(3)
     a.metric("Evaluated drafts",sum(x["state"]=="review" for x in results.values()))
     b.metric("Blocked adapters",sum(x["state"]=="blocked" for x in results.values()))

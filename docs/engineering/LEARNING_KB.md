@@ -35,3 +35,24 @@ FIN-002 run 46112384325 failed before dependency install because the new Postgre
 
 ## KB-012 — 2026-11-28T05:32:18Z
 PR run 46112501812 passed whitespace and dependency installation but failed PostgreSQL integration: four of five tests errored with TypeError in financial_policy.py reserve(). Root cause: tuple-unpacking a dict-derived PostgreSQL row returns column names rather than values. Fix shared aggregate queries with explicit aliases and named reads, preserving both SQLite and PostgreSQL contracts. Also force READ COMMITTED and synchronous_commit=on before the shared lock, with integration regression against a different role default. Re-run full CI; no pass assumed.
+
+## KB-013 — 2026-11-28 — fixture caching is an execution boundary
+Caching public results is safe only with closed fixed inputs, immutable stored
+values, copied returns, complete control keys and explicit live exclusion. Cache
+hits still consume admission to bound serialization; concurrent cold misses need
+fill exclusion to avoid duplicate workers. Acquire resource admission before a
+one-use grant so overload does not spend approval. Session churn cannot bypass
+the global cap, but process restarts/multiple instances reset or multiply it.
+Application limits are not edge DDoS or OS CPU/RAM guarantees. SEC-003 regressions
+exercise these distinctions; tests and authorship do not constitute independent
+approval.
+
+## KB-014 — 2026-11-28 — platform and checkout evidence
+Windows Python 3.12 local release execution exposes existing POSIX ledger mode,
+open-SQLite cleanup and fixture text-decoding assumptions. Untouched PR #5
+reproduced financial/domain failures. Do not weaken fail-closed storage checks or
+skip tests to fit the workstation; use the declared Linux Python 3.11 CI and track
+Windows support separately. PR workflow metadata identifies the head but default
+checkout tests a synthetic merge commit. Inspect the evidence `commit` and record
+the push-run head and PR merge separately. A dirty working tree is now explicit in
+release evidence to prevent a local baseline SHA being mistaken for tested source.

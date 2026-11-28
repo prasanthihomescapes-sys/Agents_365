@@ -43,3 +43,29 @@ Baseline 783d50622eb2a9ee819cf140d155d608c9ca4a7c (54 tests, full CI green; PR #
 
 ## SEC-002 — 2026-11-28
 Baseline 177d4d4a54f19408d8e28a929cf96d9433efe12d (60 tests including 6 real PostgreSQL integrations; all release stages green). Scope: append-only durable authorization lifecycle, actor/subject/session hashes, strict event transitions, claim-linked reservation in the same financial transaction, audit outage fail closed, explicit migration, scoped DB grants and synthetic tests. Local browser session/active grants remain volatile intentionally; persisted history is not a distributed login session. No automatic schema reset, production data, provider calls, provisioning or merge. Preserve PRs #1–#4. Rollback: live off, preserve ledger and audit history. Verify SQLite and PostgreSQL lifecycle/replay/revocation/outage and privileges; full CI and independent review required.
+
+## SEC-003 — 2026-11-28 (declared before implementation)
+Owner authorizes resource protection on a separate branch stacked on PR #5,
+baseline 6609a7c870def8ef5a777040a8ed1839ac292d36. Rechecked PR release run
+46124080788: 10 meeting, 50 orchestrator and 7 disposable PostgreSQL tests passed.
+Scope: public dashboard execution admission, bounded process/session/verified-subject
+concurrency and rates, bounded immutable deterministic fixture cache, overload UI,
+regressions and engineering records. Permitted files: new orchestrator resource/demo
+modules and tests, orchestrator/dashboard.py, scripts/release_check.py, docs/HLD.md,
+docs/CODEINDEX.md, docs/SECURITY.md, docs/RUNBOOK.md, new docs/RESOURCE_PROTECTION.md
+and docs/engineering/{DEVELOPMENT_SOP,DECISIONS,CHANGELOG,CHECKPOINTS,LEARNING_KB}.md.
+Preserve PR #1–#5 heads; no auth/financial schema changes, no deployment, live
+activation, paid services, ruleset bypass or other repositories.
+Risks: process-local counters reset on restart and multiply across processes;
+browser sessions are not durable identities; caching must never include live/private
+data, mutable shared output or failed results. This is application work admission,
+not network DDoS protection or OS CPU/RAM isolation. Existing worker timeout and
+output bounds remain in force. Acceptance: adversarial concurrent admission,
+rate expiry, bounded state/cache, same-key cold-fill exclusion, exception cleanup,
+independent returned copies, fixture/control key isolation, live authorization and
+cache exclusion, interactive overload and six-agent smoke; full release CI including
+disposable PostgreSQL on exact candidate. Rollback: close unmerged draft PR; after
+an approved release use reviewed revert, retain ledgers and keep live disabled.
+Assumption: one Streamlit application process/instance; distributed deployment and
+edge limits need a separate design and owner approval. Independent review remains
+an outstanding release gate.
