@@ -11,6 +11,8 @@ def meeting(p):
     return {k:out[k] for k in ("accepted","issues","minutes","email")}
 
 OPS={"meeting-to-action":meeting,"commitment-ledger":ledger,"risk-deadline":risk,"followup-drafting":followup,"executive-briefing":briefing}
+from domain_workers import life, finance, learning, growth, operations, executive
+OPS.update({"life-management":life,"personal-finance":finance,"learning-growth":learning,"executive-operations":executive,"business-growth":growth,"business-operations":operations})
 if __name__=="__main__":
     if len(sys.argv)!=2 or sys.argv[1] not in OPS: raise SystemExit(2)
     raw=sys.stdin.buffer.read(100001)
