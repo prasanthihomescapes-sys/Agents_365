@@ -29,3 +29,6 @@ Vendor disclosed compromised PyPI/Docker release 1.107.0 on 2026-10-21: https://
 
 ## KB-010 — 2026-11-28
 Process-local request counters reset on restart; provider timeouts may still incur charges. FIN-001 uses conservative durable reservations before egress and no automatic refund. Missing/mismatched ledger fails closed. Persistent storage attestation and provider-side cap are separately required; do not trust ephemeral hosting or SDK reported costs as invoice proof.
+
+## KB-011 — 2026-11-28T05:30:25Z
+FIN-002 run 46112384325 failed before dependency install because the new PostgreSQL setup document contained trailing whitespace on three blank lines. Remove whitespace without weakening the gate. Check whitespace in all new documents before committing. PostgreSQL integration still requires a successful fresh run.
