@@ -44,9 +44,12 @@ def connect(dsn,require_tls=True):
         raise BudgetDenied("External ledger unavailable") from exc
 
 def lock(conn):
+    # Fresh snapshots after the shared lock are mandatory for concurrent admissions.
+    conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+    conn.execute("SET LOCAL synchronous_commit = on")
     conn.execute("SET LOCAL statement_timeout = '5s'")
     conn.execute("SET LOCAL lock_timeout = '3s'")
-    conn.execute("SET LOCAL search_path TO agents365_budget, pg_catalog")
+    conn.execute("SET LOCAL search_path TO pg_catalog, agents365_budget, pg_temp")
     conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)",(LOCK_ID,))
 
 class PostgresLedger(Ledger):

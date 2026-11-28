@@ -72,6 +72,17 @@ class PgTests(unittest.TestCase):
         self.assertEqual(self.runtime.summary()["reserved_microusd"],10)
         self.assertEqual(self.runtime.summary()["uncertain_calls"],1)
         self.assertEqual(self.runtime.summary()["reported_cost_count"],0)
+    def test_admission_isolation_overrides_role_default(self):
+        self.admin.set_enabled(True)
+        with psycopg.connect(ADMIN) as db:
+            db.execute("ALTER ROLE agents365_budget_runtime SET default_transaction_isolation TO 'repeatable read'")
+        try:
+            with self.runtime.tx() as (db,c):
+                self.assertEqual(db.execute("SHOW transaction_isolation").fetchone()[0],"read committed")
+                self.assertEqual(db.execute("SHOW synchronous_commit").fetchone()[0],"on")
+        finally:
+            with psycopg.connect(ADMIN) as db:
+                db.execute("ALTER ROLE agents365_budget_runtime RESET default_transaction_isolation")
     def test_user_grant_and_route(self):
         self.admin.set_enabled(True)
         for i in range(2):self.runtime.reserve("r"+str(i),"g","same","admin","scoped-proxy","fixture")

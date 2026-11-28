@@ -32,3 +32,6 @@ Process-local request counters reset on restart; provider timeouts may still inc
 
 ## KB-011 — 2026-11-28T05:30:25Z
 FIN-002 run 46112384325 failed before dependency install because the new PostgreSQL setup document contained trailing whitespace on three blank lines. Remove whitespace without weakening the gate. Check whitespace in all new documents before committing. PostgreSQL integration still requires a successful fresh run.
+
+## KB-012 — 2026-11-28T05:32:18Z
+PR run 46112501812 passed whitespace and dependency installation but failed PostgreSQL integration: four of five tests errored with TypeError in financial_policy.py reserve(). Root cause: tuple-unpacking a dict-derived PostgreSQL row returns column names rather than values. Fix shared aggregate queries with explicit aliases and named reads, preserving both SQLite and PostgreSQL contracts. Also force READ COMMITTED and synchronous_commit=on before the shared lock, with integration regression against a different role default. Re-run full CI; no pass assumed.

@@ -143,8 +143,10 @@ class Ledger:
             if not c["enabled"] or c["route"]!=route:raise BudgetDenied("Financial policy disabled or route mismatch")
             if db.execute("SELECT 1 FROM reservations WHERE id=?",(request_id,)).fetchone():
                 raise BudgetDenied("Reservation already used; no replay")
-            daily,day_cost=db.execute("SELECT count(*),coalesce(sum(reserved_microusd),0) FROM reservations WHERE day=?",(day,)).fetchone()
-            total,total_cost=db.execute("SELECT count(*),coalesce(sum(reserved_microusd),0) FROM reservations").fetchone()
+            day_totals=db.execute("SELECT count(*) AS calls,coalesce(sum(reserved_microusd),0) AS amount FROM reservations WHERE day=?",(day,)).fetchone()
+            daily,day_cost=day_totals["calls"],day_totals["amount"]
+            all_totals=db.execute("SELECT count(*) AS calls,coalesce(sum(reserved_microusd),0) AS amount FROM reservations").fetchone()
+            total,total_cost=all_totals["calls"],all_totals["amount"]
             person=db.execute("SELECT count(*) FROM reservations WHERE day=? AND subject=?",(day,subject)).fetchone()[0]
             grant_count=db.execute("SELECT count(*) FROM reservations WHERE grant_id=?",(grant,)).fetchone()[0]
             bound=c["per_call_microusd"]
@@ -169,9 +171,11 @@ class Ledger:
         if exceeded:raise BudgetDenied("Provider reported charge above bound; ledger disabled")
     def summary(self):
         with self.tx() as (db,c):
-            total,reserved=db.execute("SELECT count(*),coalesce(sum(reserved_microusd),0) FROM reservations").fetchone()
+            totals=db.execute("SELECT count(*) AS calls,coalesce(sum(reserved_microusd),0) AS amount FROM reservations").fetchone()
+            total,reserved=totals["calls"],totals["amount"]
             uncertain=db.execute("SELECT count(*) FROM reservations r LEFT JOIN outcomes o ON o.reservation_id=r.id WHERE o.status IS NULL OR o.status='uncertain'").fetchone()[0]
-            reported,reported_count=db.execute("SELECT coalesce(sum(reported_microusd),0),count(reported_microusd) FROM outcomes").fetchone()
+            usage=db.execute("SELECT coalesce(sum(reported_microusd),0) AS amount,count(reported_microusd) AS calls FROM outcomes").fetchone()
+            reported,reported_count=usage["amount"],usage["calls"]
             return {"enabled":bool(c["enabled"]),"route":c["route"],"calls_reserved":total,"reserved_microusd":int(reserved),
                 "reported_microusd":int(reported),"reported_cost_count":reported_count,"uncertain_calls":uncertain,
                 "daily_calls":c["daily_calls"],"lifetime_calls":c["lifetime_calls"],"lifetime_microusd":c["lifetime_microusd"]}
