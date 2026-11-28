@@ -1,0 +1,31 @@
+name: Orchestrator CI
+on:
+  push:
+    paths:
+      - 'orchestrator/**'
+      - 'meeting-to-action/**'
+      - '.github/workflows/orchestrator.yml'
+  pull_request:
+    paths:
+      - 'orchestrator/**'
+      - 'meeting-to-action/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r orchestrator/requirements.txt
+      - working-directory: orchestrator
+        run: |
+          python -m unittest discover -s tests -v
+          python cli.py --client ci --db /tmp/agents365-ci.db submit --demo --idempotency-key ci-demo
+          python cli.py --client ci --db /tmp/agents365-ci.db run
+          python cli.py --client ci --db /tmp/agents365-ci.db review 1 --owner ci --accept
+          python cli.py --client ci --db /tmp/agents365-ci.db metrics
