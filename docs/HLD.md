@@ -86,3 +86,6 @@ points remain owner-local and outside this public execution boundary.
 
 ## INT-001A candidate
 Meeting evidence is complete-line and extractive lexical matching, plus independent draft reconstruction. Semantic correctness and completeness require human review. See [meeting evidence](MEETING_EVIDENCE.md).
+
+## INT-001B candidate
+Immutable attempt lineage binds build, contract, rubric, generation, input/output/grade and accepted parents. Workflow progression recursively rejects stale upstream evidence. See [workflow lineage](WORKFLOW_LINEAGE.md).

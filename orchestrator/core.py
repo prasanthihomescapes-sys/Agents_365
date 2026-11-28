@@ -13,8 +13,9 @@ from jsonschema import validate
 
 from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
+from build_identity import build_identity
 
-POLICY_VERSION = "4"
+POLICY_VERSION = "5"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
@@ -50,8 +51,9 @@ class Contract:
                     effects=self.effects, max_seconds=self.max_seconds, max_attempts=self.max_attempts, steps=self.steps)
 
 class Registry:
-    def __init__(self):
+    def __init__(self,*,revision=None):
         self.entries = {}
+        self.revision=revision or build_identity()
 
     def register(self, contract, handler, evaluator):
         if contract.steps != ("execute",):
@@ -121,6 +123,19 @@ class Orchestrator:
         CREATE TRIGGER IF NOT EXISTS plan_no_delete BEFORE DELETE ON attempt_plans BEGIN SELECT RAISE(ABORT,'immutable plan'); END;
         CREATE TRIGGER IF NOT EXISTS grade_no_update BEFORE UPDATE ON attempt_grades BEGIN SELECT RAISE(ABORT,'immutable grade'); END;
         CREATE TRIGGER IF NOT EXISTS grade_no_delete BEFORE DELETE ON attempt_grades BEGIN SELECT RAISE(ABORT,'immutable grade'); END;
+        CREATE TABLE IF NOT EXISTS attempt_lineage (
+          task_id INTEGER NOT NULL REFERENCES tasks(id), attempt INTEGER NOT NULL,
+          plan_hash TEXT NOT NULL, output_hash TEXT NOT NULL, grade_hash TEXT NOT NULL,
+          PRIMARY KEY(task_id,attempt)
+        );
+        CREATE TRIGGER IF NOT EXISTS lineage_no_update BEFORE UPDATE ON attempt_lineage BEGIN SELECT RAISE(ABORT,'immutable lineage'); END;
+        CREATE TRIGGER IF NOT EXISTS lineage_no_delete BEFORE DELETE ON attempt_lineage BEGIN SELECT RAISE(ABORT,'immutable lineage'); END;
+        CREATE TABLE IF NOT EXISTS task_dependencies (
+          task_id INTEGER NOT NULL REFERENCES tasks(id), parent_id INTEGER NOT NULL REFERENCES tasks(id),
+          parent_evidence TEXT NOT NULL, PRIMARY KEY(task_id,parent_id), CHECK(parent_id<task_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS dependency_no_update BEFORE UPDATE ON task_dependencies BEGIN SELECT RAISE(ABORT,'immutable dependency'); END;
+        CREATE TRIGGER IF NOT EXISTS dependency_no_delete BEFORE DELETE ON task_dependencies BEGIN SELECT RAISE(ABORT,'immutable dependency'); END;
         CREATE TABLE IF NOT EXISTS reviews (
           task_id INTEGER PRIMARY KEY REFERENCES tasks(id), accepted INTEGER NOT NULL,
           reviewer TEXT NOT NULL, created REAL NOT NULL
@@ -157,13 +172,23 @@ class Orchestrator:
         self.db.execute("INSERT INTO events(at,event,details) VALUES (?,?,?)",
                         (time.time(), name, encode(details)))
 
-    def submit(self, kind, payload, idem, occurrence=None):
+    def submit(self, kind, payload, idem, occurrence=None, *, parents=()):
         if not idem or not self.registry.eligible(kind, payload):
             raise ValueError("Missing idempotency key or no eligible contract")
         if len(encode(payload).encode()) > 100_000:
             raise ValueError("Payload too large")
-        digest = fingerprint([kind,payload] if occurrence is None else [kind,payload,occurrence])
+        if not isinstance(parents,(tuple,list)) or len(parents)>16 or any(type(x) is not int or x<=0 for x in parents) or len(set(parents))!=len(parents):
+            raise ValueError("Invalid workflow dependencies")
         with self.tx():
+            links=[]
+            for parent_id in sorted(parents):
+                parent=self.get(parent_id)
+                if not self.accepted_current(parent):raise ValueError("Upstream evidence is stale or unaccepted")
+                links.append([parent_id,self.evidence_id(parent)])
+            if links:
+                digest=fingerprint(["workflow-lineage-v1",kind,payload,occurrence,links])
+            else:
+                digest=fingerprint([kind,payload] if occurrence is None else [kind,payload,occurrence])
             old = self.db.execute("SELECT task_id AS id,input_hash FROM submissions WHERE idem=?", (idem,)).fetchone()
             if not old:
                 old = self.db.execute("SELECT id,input_hash FROM tasks WHERE idem=?", (idem,)).fetchone()
@@ -179,7 +204,9 @@ class Orchestrator:
             cur = self.db.execute("INSERT INTO tasks(idem,kind,payload,input_hash,status,created) VALUES (?,?,?,?,?,?)",
                                   (idem,kind,encode(payload),digest,"queued",time.time()))
             self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,cur.lastrowid))
-            self.event("submitted", task=cur.lastrowid, kind=kind)
+            for parent_id,evidence in links:
+                self.db.execute("INSERT INTO task_dependencies VALUES (?,?,?)",(cur.lastrowid,parent_id,evidence))
+            self.event("submitted", task=cur.lastrowid, kind=kind,parents=links)
             return cur.lastrowid
 
     def claim(self):
@@ -222,8 +249,8 @@ class Orchestrator:
         candidates = [a for a in self.registry.eligible(task["kind"],payload) if self.adapter_generation(a)[0]]
         if not candidates:
             raise AdapterStopped("No enabled eligible agent")
-        key = fingerprint([POLICY_VERSION, task["kind"],
-                           [self.registry.entries[i][0].manifest() for i in candidates]])
+        key = fingerprint([POLICY_VERSION,self.registry.revision,task["kind"],
+                           [[self.registry.entries[i][0].manifest(),self.adapter_generation(i)[1]] for i in candidates]])
         rule = self.db.execute("SELECT id,agent FROM rules WHERE route_key=? AND status='active'", (key,)).fetchone()
         if rule and rule["agent"] in candidates:
             return key,rule["agent"],"rule",rule["id"]
@@ -255,11 +282,13 @@ class Orchestrator:
             # All managed invocations pass through this boundary.
             payload=json.loads(task["payload"])
             validate(payload,contract.input_schema)
+            if not self.dependencies_current(task["id"]):raise AdapterStopped("stale upstream evidence")
             identity=f"{self.client}/{agent}"
             enabled,generation=self.adapter_generation(agent)
             if not enabled: raise AdapterStopped("disabled")
             plan={"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,
-                  "input_hash":task["input_hash"],"contract_hash":fingerprint(contract.manifest()),
+                  "input_hash":task["input_hash"],"payload_hash":fingerprint(payload),"contract_hash":fingerprint(contract.manifest()),
+                  "build_revision":self.registry.revision,"dependencies":self.dependency_links(task["id"]),
                   "policy_version":POLICY_VERSION,"rubric_version":contract.rubric_version,
                   "steps":list(contract.steps),"effects":list(contract.effects),"adapter_generation":generation,
                   "max_seconds":contract.max_seconds,"max_attempts":contract.max_attempts,
@@ -302,11 +331,13 @@ class Orchestrator:
                 status="queued"
         elapsed=int((time.monotonic()-started)*1000)
         with self.tx():
-            if agent and generation is not None and self.adapter_generation(agent)!=(True,generation):
+            if agent and generation is not None and (self.adapter_generation(agent)!=(True,generation) or not self.dependencies_current(task["id"])):
                 status,error,output="blocked","AdapterStopped",None
                 evaluation={"passed":False,"score":0,"error":error}
             if plan and evaluation is not None:
                 self.db.execute("INSERT INTO attempt_grades VALUES (?,?,?,?,?,?)", (task["id"],task["attempts"],plan["agent_identity"],evaluation["score"],encode(evaluation),time.time()))
+            if status=="review" and plan and evaluation and evaluation.get("passed") and output is not None:
+                self.db.execute("INSERT INTO attempt_lineage VALUES (?,?,?,?,?)",(task["id"],task["attempts"],fingerprint(plan),fingerprint(output),fingerprint(evaluation)))
             cur=self.db.execute("""UPDATE tasks SET status=?,route_key=?,agent=?,mode=?,rule_id=?,output=?,
                 evaluation=?,elapsed_ms=?,error=?,finished=?,lease=NULL,expires=NULL
                 WHERE id=? AND lease=? AND status='running' AND expires>?""",
@@ -320,9 +351,53 @@ class Orchestrator:
                 self._revoke(rule_id,"execution_failure")
         return task["id"]
 
-    def output_current(self,task):
-        row=self.db.execute("SELECT plan FROM attempt_plans WHERE task_id=? AND attempt=?",(task["id"],task["attempts"])).fetchone()
-        return bool(row and task["agent"] in self.registry.entries and self.adapter_generation(task["agent"])==(True,json.loads(row[0]).get("adapter_generation")))
+    def dependency_links(self,task_id):
+        return [[r["parent_id"],r["parent_evidence"]] for r in self.db.execute(
+            "SELECT parent_id,parent_evidence FROM task_dependencies WHERE task_id=? ORDER BY parent_id",(task_id,))]
+
+    def evidence_id(self,task):
+        row=self.db.execute("SELECT * FROM attempt_lineage WHERE task_id=? AND attempt=?",(task["id"],task["attempts"])).fetchone()
+        if not row:raise ValueError("Missing immutable attempt lineage")
+        return fingerprint([self.client,task["id"],task["attempts"],row["plan_hash"],row["output_hash"],row["grade_hash"]])
+
+    def accepted_current(self,task,depth=0):
+        if not task or task["status"]!="succeeded":return False
+        review=self.db.execute("SELECT accepted FROM reviews WHERE task_id=?",(task["id"],)).fetchone()
+        return bool(review and review["accepted"]==1 and self.output_current(task,depth))
+
+    def dependencies_current(self,task_id,depth=0):
+        if depth>=32:return False
+        for parent_id,evidence in self.dependency_links(task_id):
+            parent=self.get(parent_id)
+            if not self.accepted_current(parent,depth+1) or self.evidence_id(parent)!=evidence:return False
+        return True
+
+    def output_current(self,task,depth=0):
+        if not task or depth>=32 or task["agent"] not in self.registry.entries or task["status"] not in ("review","succeeded"):
+            return False
+        try:
+            args=(task["id"],task["attempts"])
+            plan_row=self.db.execute("SELECT * FROM attempt_plans WHERE task_id=? AND attempt=?",args).fetchone()
+            grade_row=self.db.execute("SELECT * FROM attempt_grades WHERE task_id=? AND attempt=?",args).fetchone()
+            line=self.db.execute("SELECT * FROM attempt_lineage WHERE task_id=? AND attempt=?",args).fetchone()
+            if not plan_row or not grade_row or not line:return False
+            plan=json.loads(plan_row["plan"]); grade_result=json.loads(grade_row["result"])
+            contract=self.registry.entries[task["agent"]][0]
+            identity=f"{self.client}/{task['agent']}"
+            return bool(
+                plan["task"]==task["id"] and plan["attempt"]==task["attempts"] and
+                plan["agent_identity"]==plan_row["agent_identity"]==grade_row["agent_identity"]==identity and
+                plan["policy_version"]==POLICY_VERSION and plan["build_revision"]==self.registry.revision and
+                plan["contract_hash"]==fingerprint(contract.manifest()) and plan["rubric_version"]==contract.rubric_version and
+                plan["input_hash"]==task["input_hash"] and plan["payload_hash"]==fingerprint(json.loads(task["payload"])) and
+                self.adapter_generation(task["agent"])==(True,plan["adapter_generation"]) and
+                fingerprint(plan)==plan_row["plan_hash"]==line["plan_hash"] and
+                fingerprint(json.loads(task["output"]))==line["output_hash"] and
+                fingerprint(json.loads(task["evaluation"]))==fingerprint(grade_result)==line["grade_hash"] and
+                grade_result["passed"] is True and grade_result["score"]==grade_row["score"]==100 and
+                plan["dependencies"]==self.dependency_links(task["id"]) and self.dependencies_current(task["id"],depth))
+        except (ValueError,TypeError,KeyError,IndexError,sqlite3.Error):
+            return False
 
     def review(self, task_id, accepted, reviewer):
         if not reviewer or type(accepted) is not bool:
@@ -332,7 +407,7 @@ class Orchestrator:
             if not t or t["status"]!="review":
                 raise ValueError("Task is not awaiting review")
             if accepted and not self.output_current(t):
-                raise ValueError("Agent quarantined or stale generation; output cannot be accepted")
+                raise ValueError("Agent quarantined or stale/missing evidence; output cannot be accepted")
             self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)",(task_id,int(accepted),reviewer,time.time()))
             self.db.execute("UPDATE tasks SET status=? WHERE id=?",("succeeded" if accepted else "rejected",task_id))
             self.event("reviewed",task=task_id,accepted=accepted,reviewer=reviewer)

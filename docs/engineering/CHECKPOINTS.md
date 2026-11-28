@@ -118,3 +118,6 @@ and all deployment, provider, identity and resource-isolation release gates.
 
 ## CP-016 — 2026-11-28
 Integrated PR #7 head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 verified 88 tests and all release stages in run 46164426060. Independent cumulative review outstanding. INT-001A parallel branch on that baseline; fresh CI pending. No deployment or live inference.
+
+## CP-018 — 2026-11-29
+SEC-004B PR #10 exact head 3a50a3a831dd861b7acc83a60d06dacefcdc972d: 90 tests, all four CI runs green, release run 46176180266 inspected. Ready and reviewer requested. INT-001B branched from verified PR #9, fresh CI pending. No Neon connection or deployment.

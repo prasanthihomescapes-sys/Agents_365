@@ -126,6 +126,12 @@ class DemoServiceTests(unittest.TestCase):
             self.assertEqual(blocked["results"]["personal-finance"]["state"], "review")
             self.assertTrue(service.run("personal", ["life-management"], session="b")["cached"])
 
+    def test_current_executive_version_can_be_disabled(self):
+        service=DemoService()
+        outcome=service.run("business",["executive-operations"],session="version-test")
+        self.assertEqual(outcome["results"]["executive-operations"]["state"],"blocked")
+        self.assertEqual(outcome["results"]["business-growth"]["state"],"review")
+
     def test_snapshot_ignores_later_mutation_of_fixture_dictionary(self):
         import demo_service
         original = copy.deepcopy(demo_service.CASES["personal-finance"][2])
