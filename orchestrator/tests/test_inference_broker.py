@@ -111,13 +111,25 @@ class BrokerTests(unittest.TestCase):
                 complete.assert_called_once_with(model="openrouter/openrouter/free",num_retries=0)
 
     def test_payload_live_flag_without_approval_denied(self):
-        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request") as provider:
-            with self.assertRaises(BrokerUnavailable):
-                with broker(self.payload(),"executive-operations"):pass
-            provider.assert_not_called()
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger.initialize(Path(root)/"budget.db",route="scoped-proxy",daily_calls=8,lifetime_calls=8,per_call_microusd=1,daily_microusd=8,lifetime_microusd=8)
+            ledger.set_enabled(True)
+            with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.budget_for",return_value=ledger),patch("inference_broker.provider_request") as provider:
+                with self.assertRaises(BrokerUnavailable):
+                    with broker(self.payload(),"executive-operations"):pass
+                provider.assert_not_called()
+                self.assertEqual(ledger.summary()["calls_reserved"],0)
 
     def test_missing_ledger_denies_even_with_provider_flags(self):
         with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch.dict(os.environ,{},clear=True),patch("inference_broker.provider_request") as provider:
             with self.assertRaises(BrokerUnavailable):
                 with broker(self.payload(),"executive-operations"):pass
             provider.assert_not_called()
+
+    def test_changed_admin_pin_denies_prior_grant(self):
+        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request") as provider:
+            with approved() as ledger, patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_SUB":"different-admin"}):
+                with self.assertRaises(BrokerUnavailable):
+                    with broker(self.payload(),"executive-operations"):pass
+                provider.assert_not_called()
+                self.assertEqual(ledger.summary()["calls_reserved"],0)

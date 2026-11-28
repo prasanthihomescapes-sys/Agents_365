@@ -110,6 +110,8 @@ def broker(payload,agent):
         ledger=budget_for(cfg)
         grant=POLICY.claim()
         subject,approver=POLICY.grant_details(grant)
+        if approver!=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip():
+            raise Denied("Grant approver does not match pinned admin subject")
     except (Denied,BudgetDenied) as exc: raise BrokerUnavailable("Live financial approval required") from exc
     token=secrets.token_urlsafe(32)
     active=threading.Event();active.set()
@@ -139,13 +141,13 @@ def broker(payload,agent):
             reservation=None
             outcome_written=False
             try:
-                if not active.is_set() or not POLICY.valid(grant) or not config():raise BrokerUnavailable("Closed")
+                if not active.is_set() or not POLICY.valid(grant) or config()!=cfg or approver!=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip():raise BrokerUnavailable("Closed")
                 reservation=ledger.reserve(grant+":"+str(attempt),grant,subject,approver,route_name(cfg),cfg[1])
-                if not active.is_set() or not POLICY.valid(grant) or not config() or not ledger.ready(route_name(cfg)):
+                if not active.is_set() or not POLICY.valid(grant) or config()!=cfg or approver!=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip() or not ledger.ready(route_name(cfg)):
                     ledger.finish(reservation,"discarded");outcome_written=True
                     raise BrokerUnavailable("Closed")
                 reply=provider_request(cfg)
-                permitted=active.is_set() and POLICY.valid(grant) and bool(config()) and ledger.ready(route_name(cfg))
+                permitted=active.is_set() and POLICY.valid(grant) and config()==cfg and approver==os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip() and ledger.ready(route_name(cfg))
                 ledger.finish(reservation,"returned" if permitted else "discarded",reply.prompt_tokens,reply.completion_tokens,reply.reported_microusd)
                 outcome_written=True
                 if not permitted:raise BrokerUnavailable("Closed")
