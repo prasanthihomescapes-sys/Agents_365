@@ -43,6 +43,8 @@ def budget_for(cfg):
     if not os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip():
         raise BudgetDenied("Immutable super-admin subject must be pinned")
     ledger=configured()
+    if hasattr(ledger,"require_hardened"):
+        ledger.require_hardened(os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip())
     if not ledger.ready(route_name(cfg)):raise BudgetDenied("Financial policy disabled")
     with ledger.tx() as (db,c):
         db.execute("SELECT 1 FROM security_events LIMIT 1").fetchone()

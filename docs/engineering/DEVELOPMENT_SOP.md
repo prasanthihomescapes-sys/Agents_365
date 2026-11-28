@@ -69,3 +69,6 @@ an approved release use reviewed revert, retain ledgers and keep live disabled.
 Assumption: one Streamlit application process/instance; distributed deployment and
 edge limits need a separate design and owner approval. Independent review remains
 an outstanding release gate.
+
+## SEC-004A — 2026-11-28
+Baseline integrated PR #7 head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 (tree identical to reviewed SEC-003 c9b7f2a; fresh release CI/review pending). Address Claude F-04/F-06 first: explicit PostgreSQL hardening migration on disabled ledger, database-side authorized reservation and event-transition functions, revoke direct runtime inserts, reject truncate of history/config, gate hosted live on hardened migration. Preserve legacy disposable tests and SQLite local path; no hosted migration, deployment or secrets. Actor identity remains asserted by trusted host, not independently authenticated by SQL; compromised runtime is not a secure trust boundary. Validate actual disposable DB permission, invalid transition, replay, quota concurrency and truncate tests. F-05 lock restructuring and independent approval credentials remain future work. Rollback: live disabled; preserve ledger and history, no downgrade or automatic reset. Keep PR #7 head unchanged; independent review and exact CI required.

@@ -56,3 +56,6 @@ Windows support separately. PR workflow metadata identifies the head but default
 checkout tests a synthetic merge commit. Inspect the evidence `commit` and record
 the push-run head and PR merge separately. A dirty working tree is now explicit in
 release evidence to prevent a local baseline SHA being mistaken for tested source.
+
+## KB-013 — 2026-11-28T16:22:19Z
+PR #8 run 46164703400 failed all eight PostgreSQL test setups: runtime_grants.sql had single-dollar delimiters in DO block. Root cause JavaScript string replacement interprets doubled dollar as one literal dollar; use replacement callback for literal SQL fragments and inspect exact fetched text. Correct delimiters; preserve all eight tests and rerun. No successful migration claimed.

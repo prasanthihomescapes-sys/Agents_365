@@ -216,3 +216,7 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/tests/test_demo_service.py`: fixed fixture/control isolation, fresh copies, failure exclusion, live/replay denial and overload preserving grants.
 - `docs/RESOURCE_PROTECTION.md`: limits, semantics, verification, residual risks and rollback.
 - `orchestrator/dashboard.py` uses the service and labels overload/cache outcomes; `scripts/release_check.py` adds interactive cache/overload/control smoke.
+
+## SEC-004A additions
+- `orchestrator/sql/database_policy_v2.sql`: owner-only versioned database functions, direct-write revocation, truncate guards and pinned admin hash.
+- `docs/DATABASE_POLICY.md`: migration and remaining trust limits.

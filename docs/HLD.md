@@ -83,3 +83,6 @@ fixture digest in its key, returning independent copies. See
 [resource protection](RESOURCE_PROTECTION.md) for exact bounds, test coverage and
 residual CPU/RAM, network, restart and multi-process limitations. CLI/legacy entry
 points remain owner-local and outside this public execution boundary.
+
+## SEC-004A candidate
+PostgreSQL v2 DB functions validate authorization transitions and atomic claim-linked reservations; runtime direct insert removed for these tables, history truncate guards added. Trusted host still asserts OIDC identity. See [database policy](DATABASE_POLICY.md).

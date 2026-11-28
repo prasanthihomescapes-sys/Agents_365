@@ -9,7 +9,7 @@ from pathlib import Path
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
-from financial_policy import Ledger,BudgetDenied,SCHEMA_VERSION,validate_limits
+from financial_policy import Ledger,BudgetDenied,SCHEMA_VERSION,validate_limits,subject_hash
 
 LOCK_ID=365001002
 SCHEMA="agents365_budget"
@@ -64,7 +64,7 @@ class PostgresLedger(Ledger):
             with conn.transaction():
                 lock(conn)
                 row=conn.execute("SELECT * FROM agents365_budget.config WHERE slot=1").fetchone()
-                if not row or row["identity"]!=self.identity or row["schema_version"]!=SCHEMA_VERSION:
+                if not row or row["identity"]!=self.identity or row["schema_version"] not in (SCHEMA_VERSION,2):
                     raise BudgetDenied("Ledger identity or schema mismatch")
                 yield DB(conn),Row(row)
         except psycopg.Error as exc:
@@ -73,6 +73,42 @@ class PostgresLedger(Ledger):
     def install_security_audit(self):
         with self.tx() as (db,c):
             db.conn.execute((Path(__file__).with_name("sql")/"security_audit.sql").read_text())
+    def install_database_policy(self,admin_subject):
+        pin=subject_hash(admin_subject)
+        with self.tx() as (db,c):
+            if c["enabled"] or c["schema_version"]!=1:
+                raise BudgetDenied("Disable version 1 ledger before migration")
+            # Refuse existing history that predates the pinned DB policy; no deletion.
+            if db.execute("SELECT 1 FROM security_events LIMIT 1").fetchone():
+                raise BudgetDenied("Existing authorization history requires reviewed migration")
+            if db.execute("SELECT 1 FROM reservations LIMIT 1").fetchone():
+                raise BudgetDenied("Existing financial history requires reviewed migration")
+            db.conn.execute((Path(__file__).with_name("sql")/"database_policy_v2.sql").read_text())
+            db.execute("INSERT INTO agents365_budget.policy_v2(slot,admin_hash) VALUES(1,?)",(pin,))
+            db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(self.stamp(db),"database_policy_v2_installed","local-operator"))
+    def require_hardened(self,admin_subject):
+        with self.tx() as (db,c):
+            if c["schema_version"]!=2:raise BudgetDenied("Database policy migration required")
+            pin=db.execute("SELECT admin_hash FROM agents365_budget.policy_v2 WHERE slot=1").fetchone()
+            if not pin or pin["admin_hash"]!=subject_hash(admin_subject):
+                raise BudgetDenied("Database administrator pin mismatch")
+    def append_audit_event(self,grant,action,subject,session,actor,approver,expiry):
+        with self.tx() as (db,c):
+            if c["schema_version"]!=2:raise BudgetDenied("Database policy migration required")
+            db.execute("SELECT agents365_budget.append_security_event(?,?,?,?,?,?,?,?)",
+                (self.identity,grant,action,subject,session,actor,approver,expiry))
+    def reserve_authorized(self,request_id,grant,subject,approver,route,model):
+        with self.tx() as (db,c):
+            if c["schema_version"]!=2:raise BudgetDenied("Database policy migration required")
+            row=db.execute("SELECT agents365_budget.reserve_authorized(?,?,?,?,?,?,?)",
+                (self.identity,request_id,grant,subject_hash(subject),subject_hash(approver),route,model)).fetchone()
+            if not row or row[0]!=request_id:raise BudgetDenied("Reservation rejected")
+        return request_id
+    def reserve(self,request_id,grant,subject,approver,route,model):
+        # Legacy fixture ledger only. Version 2 uses database-enforced authorization.
+        with self.tx() as (db,c):
+            if c["schema_version"]!=1:raise BudgetDenied("Authorized reservation required")
+        return super().reserve(request_id,grant,subject,approver,route,model)
     def stamp(self,db):
         return db.execute("SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') || '+00:00'").fetchone()[0]
     def stop_overrun(self,db):
@@ -103,7 +139,7 @@ def main():
     init.add_argument("--route",choices=("openrouter-free","scoped-proxy"),required=True)
     for field in ("daily-calls","lifetime-calls","per-call-microusd","daily-microusd","lifetime-microusd"):
         init.add_argument("--"+field,type=int,required=True)
-    for name in ("status","enable","disable","install-security-audit"):
+    for name in ("status","enable","disable","install-security-audit","install-database-policy"):
         cmd=sub.add_parser(name);cmd.add_argument("--identity",required=True)
     a=p.parse_args()
     dsn=os.getenv("AGENTS365_BUDGET_ADMIN_DSN","")
@@ -114,6 +150,7 @@ def main():
     else:
         ledger=PostgresLedger(dsn,a.identity)
         if a.command=="install-security-audit":ledger.install_security_audit()
+        elif a.command=="install-database-policy":ledger.install_database_policy(os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip())
         elif a.command!="status":ledger.set_enabled(a.command=="enable")
         print(json.dumps(ledger.summary()))
 if __name__=="__main__":main()

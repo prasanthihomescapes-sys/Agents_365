@@ -33,6 +33,11 @@ class AuditStore:
         session=session_hash(row["session"])
         approver=subject_hash(row["approver"]) if row.get("approver") else ""
         actor_hash=subject_hash(actor) if actor else ""
+        from datetime import datetime,timezone
+        expiry=datetime.fromtimestamp(row["expires"],timezone.utc).isoformat(timespec="microseconds")
+        if hasattr(self.ledger,"append_audit_event"):
+            self.ledger.append_audit_event(grant,action,subject,session,actor_hash,approver,expiry)
+            return
         with self.ledger.tx() as (db,c):
             stamp=self.ledger.stamp(db)
             old=latest(db,grant)
@@ -45,8 +50,6 @@ class AuditStore:
                 raise BudgetDenied("Missing deciding actor")
             if action in ("approved","rejected") and actor_hash!=approver:
                 raise BudgetDenied("Approver mismatch")
-            from datetime import datetime,timezone
-            expiry=datetime.fromtimestamp(row["expires"],timezone.utc).isoformat(timespec="microseconds")
             if old and expiry>old["expires"]:raise BudgetDenied("Cannot extend authorization")
             if action in ACTIVE and expiry<=stamp:raise BudgetDenied("Authorization expired")
             sequence=(old["sequence"]+1) if old else 1

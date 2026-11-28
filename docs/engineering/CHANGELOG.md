@@ -56,3 +56,6 @@ existing approval/audit/budget gates retained. Add concurrency, cache, authoriza
 and interactive regressions plus resource operating guide. No prior head changed,
 merge, deployment, live activation, secret read or paid provisioning. Exact fresh
 CI evidence and independent qualifying review required.
+
+## SEC-004A — 2026-11-28 (unreleased)
+Database-enforced authorization transition and reservation functions, runtime direct-write revocation, version 2 and truncate guards. Fresh CI/review required; F-04 trust boundary only partially addressed, F-05 still open.

@@ -115,3 +115,6 @@ This evidence-only checkpoint update requires fresh CI on its own resulting SHA;
 the final head/merge evidence and remaining gates are maintained in PR #6's body
 without further code changes. Keep draft and live disabled pending actual review
 and all deployment, provider, identity and resource-isolation release gates.
+
+## CP-015 — 2026-11-28
+Dinnu251 reviewed PRs #1–#6; SEC-003 c9b7f2a passed 88 tests (release run 46136633540). PR #1 merged f15994f5185900f5debeabacfc7201913c9f51f9. PR #7 integrated head 49a734bb7cf7fcda9ea6b2b7c7cb45fc557bb193 awaits new review and CI. SEC-004A separate candidate; no live or production database use.

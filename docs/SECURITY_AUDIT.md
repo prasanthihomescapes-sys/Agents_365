@@ -12,3 +12,5 @@ Run once. Migration fails if table already exists. Runtime can select/insert aud
 
 ## Acceptance
 SQLite and PostgreSQL test the lifecycle, identity mismatch, replay, revocation, expiry, missing storage, append-only permissions and restart denial. CI uses disposable database and mocked provider only. No real credentials or inference.
+
+SEC-004A candidate supersedes the hosted direct-insert permissions with v2 functions. See [database policy](DATABASE_POLICY.md) before any hosted setup; live remains off.
