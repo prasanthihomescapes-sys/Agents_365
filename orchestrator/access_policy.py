@@ -81,6 +81,7 @@ class AccessPolicy:
             row=self.records.get(rid)
             if not row or row["state"]!="pending":raise Denied("Request no longer pending")
             row["state"]="approved" if approve else "rejected"
+            row["approver"]=admin.subject
             row["expires"]=min(row["expires"],time.time()+300)
             self.audit(row["state"],row)
     def revoke(self,admin,rid):
@@ -135,6 +136,13 @@ class AccessPolicy:
             if not row or row["state"]!="running":raise Denied("No authorized live invocation")
             row["state"]="claimed";self.audit("broker_claimed",row)
             return rid
+    def grant_details(self,rid):
+        with self.lock:
+            self.expire()
+            row=self.records.get(rid)
+            if not row or row["state"]!="claimed" or not row.get("approver"):
+                raise Denied("No valid approved grant")
+            return row["subject"],row["approver"]
     def valid(self,rid):
         with self.lock:
             self.expire()

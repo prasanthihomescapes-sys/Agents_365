@@ -4,9 +4,12 @@ import unittest
 from unittest.mock import patch
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-from inference_broker import broker,BrokerUnavailable,config,provider_request,sdk_completion
+from inference_broker import broker,BrokerUnavailable,config,provider_request,sdk_completion,ProviderReply
 from evals.meeting import GOLDEN_TRANSCRIPT
 from access_policy import POLICY,Principal
+from financial_policy import Ledger
+import tempfile
+from pathlib import Path
 from contextlib import contextmanager
 import time
 
@@ -14,10 +17,13 @@ import time
 def approved():
     user=Principal("fictional-user","user@example.invalid",time.time()+600)
     admin=Principal("fictional-admin","admin@example.invalid",time.time()+600)
-    with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":admin.email}):
-        rid=POLICY.request(user,"test-session")
-        POLICY.decide(admin,rid,True)
-        with POLICY.activate(user,"test-session",rid):yield
+    with tempfile.TemporaryDirectory() as root:
+        ledger=Ledger.initialize(Path(root)/"budget.db",route="scoped-proxy",daily_calls=8,lifetime_calls=8,per_call_microusd=1,daily_microusd=8,lifetime_microusd=8)
+        ledger.set_enabled(True)
+        with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":admin.email,"AGENTS365_SUPER_ADMIN_SUB":admin.subject}),patch("inference_broker.budget_for",return_value=ledger):
+            rid=POLICY.request(user,"test-session")
+            POLICY.decide(admin,rid,True)
+            with POLICY.activate(user,"test-session",rid):yield ledger
 
 class BrokerTests(unittest.TestCase):
     def payload(self):return {"demo":True,"live":True,"transcript":GOLDEN_TRANSCRIPT}
@@ -31,8 +37,8 @@ class BrokerTests(unittest.TestCase):
         with self.assertRaises(BrokerUnavailable):
             with broker(self.payload(),"other"):pass
     def test_token_and_two_call_cap(self):
-        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.reserve"),patch("inference_broker.provider_request",return_value='{"items":[]}') as provider:
-            with approved(), broker(self.payload(),"executive-operations") as env:
+        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request",return_value=ProviderReply('{"items":[]}')) as provider:
+            with approved() as ledger, broker(self.payload(),"executive-operations") as env:
                 self.assertEqual(set(env),{"AGENTS365_BROKER_PORT","AGENTS365_BROKER_TOKEN"})
                 url="http://127.0.0.1:"+env["AGENTS365_BROKER_PORT"]+"/infer"
                 def call(token,body=b""):
@@ -44,6 +50,7 @@ class BrokerTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as exc:call(env["AGENTS365_BROKER_TOKEN"])
                 self.assertEqual(exc.exception.code,429)
                 self.assertEqual(provider.call_count,2)
+                self.assertEqual(ledger.summary()["calls_reserved"],2)
     def test_free_provider_fixed(self):
         with patch.dict(os.environ,{"AGENTS365_LIVE_ENABLED":"1","AGENTS365_QUOTA_CONFIRMED":"1","AGENTS365_INFERENCE_KEY":"fixture-key","AGENTS365_INFERENCE_MODEL":"ignored"},clear=True):
             self.assertEqual(config()[:2],("https://openrouter.ai/api/v1","openrouter/openrouter/free"))
@@ -53,7 +60,7 @@ class BrokerTests(unittest.TestCase):
         from signal_bus import Client
         from evals.meeting import GOLDEN_ITEMS,FIELDS
         reply=json.dumps({"items":[dict(zip(FIELDS,row)) for row in GOLDEN_ITEMS]})
-        with tempfile.TemporaryDirectory() as root, patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.reserve"),patch("inference_broker.provider_request",return_value=reply) as provider:
+        with tempfile.TemporaryDirectory() as root, patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request",return_value=ProviderReply(reply)) as provider:
             c=Client(root,"broker-test","enterprise")
             try:
                 payload={**self.payload(),"as_of":"2026-11-28"}
@@ -70,7 +77,7 @@ class BrokerTests(unittest.TestCase):
         from types import SimpleNamespace
         result=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"items":[]}'))])
         with patch("inference_broker.sdk_completion",return_value=result) as complete:
-            self.assertEqual(provider_request(("https://openrouter.ai/api/v1","openrouter/openrouter/free","fixture-key")),'{"items":[]}')
+            self.assertEqual(provider_request(("https://openrouter.ai/api/v1","openrouter/openrouter/free","fixture-key")).content,'{"items":[]}')
             kw=complete.call_args.kwargs
             self.assertEqual(kw["model"],"openrouter/openrouter/free")
             self.assertEqual(kw["api_base"],"https://openrouter.ai/api/v1")
@@ -104,7 +111,25 @@ class BrokerTests(unittest.TestCase):
                 complete.assert_called_once_with(model="openrouter/openrouter/free",num_retries=0)
 
     def test_payload_live_flag_without_approval_denied(self):
-        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request") as provider:
+        with tempfile.TemporaryDirectory() as root:
+            ledger=Ledger.initialize(Path(root)/"budget.db",route="scoped-proxy",daily_calls=8,lifetime_calls=8,per_call_microusd=1,daily_microusd=8,lifetime_microusd=8)
+            ledger.set_enabled(True)
+            with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.budget_for",return_value=ledger),patch("inference_broker.provider_request") as provider:
+                with self.assertRaises(BrokerUnavailable):
+                    with broker(self.payload(),"executive-operations"):pass
+                provider.assert_not_called()
+                self.assertEqual(ledger.summary()["calls_reserved"],0)
+
+    def test_missing_ledger_denies_even_with_provider_flags(self):
+        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch.dict(os.environ,{},clear=True),patch("inference_broker.provider_request") as provider:
             with self.assertRaises(BrokerUnavailable):
                 with broker(self.payload(),"executive-operations"):pass
             provider.assert_not_called()
+
+    def test_changed_admin_pin_denies_prior_grant(self):
+        with patch("inference_broker.config",return_value=("https://example.invalid","fixture","not-a-real-key")),patch("inference_broker.provider_request") as provider:
+            with approved() as ledger, patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_SUB":"different-admin"}):
+                with self.assertRaises(BrokerUnavailable):
+                    with broker(self.payload(),"executive-operations"):pass
+                provider.assert_not_called()
+                self.assertEqual(ledger.summary()["calls_reserved"],0)

@@ -24,3 +24,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-013 | 2026-11-28 | LiteLLM SDK first; optional separate proxy; exact version pin and provenance review | Provider independence and supply-chain containment | Owner approved architecture; release pending |
 
 | ADR-014 | 2026-11-28 | Verified Google identity, privately configured admin and broker-enforced one-use grant; guest deterministic only | Security as code and no public key exposure | Owner approved direction; candidate, deployment pending |
+
+| ADR-015 | 2026-11-28 | Reserve budget durably before inference; never refund uncertain charges; fail closed on missing storage | Protect owner funds across restart and concurrency | Candidate; hosted durability and provider cap pending |

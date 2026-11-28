@@ -26,3 +26,6 @@ At fdb920c, GitHub check-runs reports four checks named test, app github-actions
 
 ## KB-009 — 2026-11-28 — LiteLLM dependency risk
 Vendor disclosed compromised PyPI/Docker release 1.107.0 on 2026-10-21: https://docs.litellm.ai/blog/security-incident-oct-21-2026. Select exact published 1.111.0 (https://pypi.org/project/litellm/1.111.0/); provenance listed by PyPI but not independently verified here. Avoid floating versions and unreviewed production installation. Full hash lock, attestation review, isolation and credential scope remain release work. No affected version installed by this change.
+
+## KB-010 — 2026-11-28
+Process-local request counters reset on restart; provider timeouts may still incur charges. FIN-001 uses conservative durable reservations before egress and no automatic refund. Missing/mismatched ledger fails closed. Persistent storage attestation and provider-side cap are separately required; do not trust ephemeral hosting or SDK reported costs as invoice proof.

@@ -35,7 +35,8 @@ flowchart TD
   CH --> M["Fixture or local Ollama"]
   CH --> IB["inference_broker.py via loopback capability"]
   GW --> IB
-  IB --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
+  IB --> FIN["financial_policy.py: durable admission ledger"]
+  FIN --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
   EV --> ME["evals/meeting.py"]
   EV --> EW["evals/workers.py"]
   UI --> GOLD["evals/golden_domains.py"]
@@ -182,3 +183,12 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/tests/test_access_policy.py`: spoofing, non-admin denial, session binding, replay, expiry, revoke and restart tests.
 - `docs/SECURITY.md`: policy, threat model, private setup and residual risks.
 - Broker now requires host policy grant in addition to fixture, provider and quota gates. UI is not the authority. Secret paths excluded from Git and release preflight. No new external service.
+
+## AUD-001 independent-review preparation
+- `docs/engineering/CODE_REVIEW_2026-11-28.md`: static full-codebase review, prioritized blast-radius findings and target controls. Audit is author-assisted, not independent approval. See the source for evidence and acceptance criteria.
+
+## FIN-001 candidate additions
+- `orchestrator/financial_policy.py`: single-host durable budget reservation, kill switch and usage evidence; unavailable/mismatched ledger denies remote calls.
+- `orchestrator/tests/test_financial_policy.py`: concurrency/restart, monetary cap, replay and stop tests.
+- `docs/FINANCIAL_POLICY.md`: provisioning and residual financial risk.
+- `docs/engineering/REVIEWER_CONTRACT.md`: independent review role and restrictions.

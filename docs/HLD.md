@@ -63,3 +63,6 @@ The host broker now invokes the pinned LiteLLM Python SDK, with OpenRouter free 
 
 ## SEC-001 security policy boundary
 Visitor → guest deterministic only OR verified Google OIDC → subject/session-bound request → super-admin approval → single-use host-side grant → broker checks → LiteLLM. See [security policy](SECURITY.md). Process-local approvals fail closed on restart; durable audit and OS isolation pending.
+
+## FIN-001 candidate financial gate
+Host broker must commit a durable per-request reservation before calling LiteLLM; immutable ledger identity, daily/lifetime and user/grant limits, conservative monetary cap and persistent kill switch. Single-host persistent SQLite only; external distributed store pending. See [financial policy](FINANCIAL_POLICY.md).
