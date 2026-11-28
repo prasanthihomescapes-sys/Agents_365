@@ -14,7 +14,7 @@ from jsonschema import validate
 from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
 
-POLICY_VERSION = "3"
+POLICY_VERSION = "4"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
@@ -157,12 +157,12 @@ class Orchestrator:
         self.db.execute("INSERT INTO events(at,event,details) VALUES (?,?,?)",
                         (time.time(), name, encode(details)))
 
-    def submit(self, kind, payload, idem):
+    def submit(self, kind, payload, idem, occurrence=None):
         if not idem or not self.registry.eligible(kind, payload):
             raise ValueError("Missing idempotency key or no eligible contract")
         if len(encode(payload).encode()) > 100_000:
             raise ValueError("Payload too large")
-        digest = fingerprint([kind,payload])
+        digest = fingerprint([kind,payload] if occurrence is None else [kind,payload,occurrence])
         with self.tx():
             old = self.db.execute("SELECT task_id AS id,input_hash FROM submissions WHERE idem=?", (idem,)).fetchone()
             if not old:
@@ -209,9 +209,7 @@ class Orchestrator:
             _,generation=self.adapter_generation(agent)
             self.db.execute("INSERT OR REPLACE INTO adapter_controls VALUES (?,?,?,?,?)",
                             (agent,int(enabled),generation+1,reason,time.time()))
-            self.event("adapter_control",agent_identity=f"{self.client}/{agent}"
-            enabled,generation=self.adapter_generation(agent)
-            if not enabled: raise AdapterStopped("disabled"),enabled=enabled,generation=generation+1,owner=owner,reason=reason)
+            self.event("adapter_control",agent_identity=f"{self.client}/{agent}",enabled=enabled,generation=generation+1,owner=owner,reason=reason)
             if not enabled:
                 for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'",(agent,)).fetchall():
                     self._revoke(row["id"],"adapter_disabled")
@@ -258,6 +256,8 @@ class Orchestrator:
             payload=json.loads(task["payload"])
             validate(payload,contract.input_schema)
             identity=f"{self.client}/{agent}"
+            enabled,generation=self.adapter_generation(agent)
+            if not enabled: raise AdapterStopped("disabled")
             plan={"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,
                   "input_hash":task["input_hash"],"contract_hash":fingerprint(contract.manifest()),
                   "policy_version":POLICY_VERSION,"rubric_version":contract.rubric_version,
@@ -290,6 +290,7 @@ class Orchestrator:
                 raise TimeoutError("Execution budget exceeded")
             status="review" if evaluation["passed"] else ("queued" if task["attempts"] < max_attempts else "failed")
             error=None if evaluation["passed"] else "rubric_failed"
+            if not evaluation["passed"]: output=None
         except Exception as exc:
             # Do not expose raw exception strings or payloads to telemetry.
             error=type(exc).__name__
@@ -319,6 +320,10 @@ class Orchestrator:
                 self._revoke(rule_id,"execution_failure")
         return task["id"]
 
+    def output_current(self,task):
+        row=self.db.execute("SELECT plan FROM attempt_plans WHERE task_id=? AND attempt=?",(task["id"],task["attempts"])).fetchone()
+        return bool(row and task["agent"] in self.registry.entries and self.adapter_generation(task["agent"])==(True,json.loads(row[0]).get("adapter_generation")))
+
     def review(self, task_id, accepted, reviewer):
         if not reviewer or type(accepted) is not bool:
             raise ValueError("Owner review required")
@@ -326,8 +331,8 @@ class Orchestrator:
             t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
             if not t or t["status"]!="review":
                 raise ValueError("Task is not awaiting review")
-            if accepted and not self.adapter_generation(t["agent"])[0]:
-                raise ValueError("Agent quarantined; output cannot be accepted")
+            if accepted and not self.output_current(t):
+                raise ValueError("Agent quarantined or stale generation; output cannot be accepted")
             self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)",(task_id,int(accepted),reviewer,time.time()))
             self.db.execute("UPDATE tasks SET status=? WHERE id=?",("succeeded" if accepted else "rejected",task_id))
             self.event("reviewed",task=task_id,accepted=accepted,reviewer=reviewer)
