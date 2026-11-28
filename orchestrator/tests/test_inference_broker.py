@@ -8,6 +8,7 @@ from inference_broker import broker,BrokerUnavailable,config,provider_request,sd
 from evals.meeting import GOLDEN_TRANSCRIPT
 from access_policy import POLICY,Principal
 from financial_policy import Ledger
+from security_audit import AuditStore
 import tempfile
 from pathlib import Path
 from contextlib import contextmanager
@@ -19,8 +20,9 @@ def approved():
     admin=Principal("fictional-admin","admin@example.invalid",time.time()+600)
     with tempfile.TemporaryDirectory() as root:
         ledger=Ledger.initialize(Path(root)/"budget.db",route="scoped-proxy",daily_calls=8,lifetime_calls=8,per_call_microusd=1,daily_microusd=8,lifetime_microusd=8)
+        ledger.install_security_audit()
         ledger.set_enabled(True)
-        with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":admin.email,"AGENTS365_SUPER_ADMIN_SUB":admin.subject}),patch("inference_broker.budget_for",return_value=ledger):
+        with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":admin.email,"AGENTS365_SUPER_ADMIN_SUB":admin.subject}),patch("inference_broker.budget_for",return_value=ledger),patch.object(POLICY,"audit_factory",lambda:AuditStore(ledger)):
             rid=POLICY.request(user,"test-session")
             POLICY.decide(admin,rid,True)
             with POLICY.activate(user,"test-session",rid):yield ledger

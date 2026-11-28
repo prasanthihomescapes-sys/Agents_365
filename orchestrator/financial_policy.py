@@ -131,15 +131,29 @@ class Ledger:
             db.execute("UPDATE config SET enabled=? WHERE slot=1",(int(enabled),))
             db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(now(),"enabled" if enabled else "disabled","local-operator"))
     def stamp(self,db):return now()
+    def install_security_audit(self):
+        with self.tx() as (db,c):
+            for statement in (
+                "CREATE TABLE security_events(grant_id TEXT NOT NULL,sequence INTEGER NOT NULL,at TEXT NOT NULL,action TEXT NOT NULL,subject TEXT NOT NULL,session TEXT NOT NULL,actor TEXT NOT NULL,approver TEXT NOT NULL,expires TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(grant_id,sequence))",
+                "CREATE TRIGGER security_no_update BEFORE UPDATE ON security_events BEGIN SELECT RAISE(ABORT,'immutable security history'); END",
+                "CREATE TRIGGER security_no_delete BEFORE DELETE ON security_events BEGIN SELECT RAISE(ABORT,'immutable security history'); END"):
+                db.execute(statement)
     def stop_overrun(self,db):
         db.execute("UPDATE config SET enabled=0 WHERE slot=1")
         db.execute("INSERT INTO events(at,action,actor) VALUES(?,?,?)",(self.stamp(db),"reported_bound_exceeded","system"))
     def reserve(self,request_id,grant,subject,approver,route,model):
+        return self._reserve(request_id,grant,subject,approver,route,model,False)
+    def reserve_authorized(self,request_id,grant,subject,approver,route,model):
+        return self._reserve(request_id,grant,subject,approver,route,model,True)
+    def _reserve(self,request_id,grant,subject,approver,route,model,require_authorization):
         if not all(isinstance(x,str) and 0<len(x)<=255 for x in (request_id,grant,route,model)):
             raise BudgetDenied("Invalid reservation identity")
         subject,approver=subject_hash(subject),subject_hash(approver)
         with self.tx() as (db,c):
             stamp=self.stamp(db);day=stamp[:10]
+            if require_authorization:
+                from security_audit import require_claim
+                require_claim(db,grant,subject,approver,stamp)
             if not c["enabled"] or c["route"]!=route:raise BudgetDenied("Financial policy disabled or route mismatch")
             if db.execute("SELECT 1 FROM reservations WHERE id=?",(request_id,)).fetchone():
                 raise BudgetDenied("Reservation already used; no replay")
@@ -201,7 +215,7 @@ def main():
     init.add_argument("--route",choices=("openrouter-free","scoped-proxy"),required=True)
     for field in ("daily-calls","lifetime-calls","per-call-microusd","daily-microusd","lifetime-microusd"):
         init.add_argument("--"+field,type=int,required=True)
-    for name in ("status","enable","disable"):
+    for name in ("status","enable","disable","install-security-audit"):
         cmd=sub.add_parser(name);cmd.add_argument("--identity",required=True)
     a=parser.parse_args()
     if a.command=="init":
@@ -210,6 +224,7 @@ def main():
         print(json.dumps({"ledger_identity":ledger.identity,**ledger.summary()}))
     else:
         ledger=Ledger(a.path,a.identity)
-        if a.command!="status":ledger.set_enabled(a.command=="enable")
+        if a.command=="install-security-audit":ledger.install_security_audit()
+        elif a.command!="status":ledger.set_enabled(a.command=="enable")
         print(json.dumps(ledger.summary()))
 if __name__=="__main__":main()

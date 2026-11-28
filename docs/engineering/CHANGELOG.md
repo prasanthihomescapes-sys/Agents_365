@@ -44,3 +44,6 @@ Durable single-host financial reservations, count and conservative monetary caps
 
 ## FIN-002 — 2026-11-28 (unreleased)
 External PostgreSQL financial ledger, explicit owner bootstrap, scoped runtime role, transaction-level lock and required disposable DB tests; no provisioning.
+
+## SEC-002 — 2026-11-28 (unreleased)
+Durable authorization lifecycle, actor/session hashes, atomic claim-to-reservation check and explicit migration; fresh CI pending.

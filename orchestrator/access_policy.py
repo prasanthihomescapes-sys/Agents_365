@@ -40,11 +40,19 @@ def administrator(principal):
                 (not subject or principal.subject==subject))
 
 class AccessPolicy:
-    def __init__(self):
+    def __init__(self,audit_factory=None):
+        self.audit_factory=audit_factory
         self.lock=threading.RLock()
         self.records={}
         self.context=ContextVar("agents365_live_grant",default=None)
-    def audit(self,action,row):
+    def audit(self,action,row,actor=None):
+        if self.audit_factory:
+            try:self.audit_factory().append(action,row,actor)
+            except Exception as exc:
+                # Never allow an unrecorded transition to authorize inference.
+                row["state"]="revoked"
+                logging.getLogger("agents365.security").error("Durable authorization audit unavailable")
+                raise Denied("Durable authorization audit unavailable") from exc
         # Opaque request ID + hashed issuer subject only; never secrets, email or prompt.
         subject=hashlib.sha256(row["subject"].encode()).hexdigest()[:16]
         logging.getLogger("agents365.security").warning("policy event=%s request=%s subject=%s",action,row["id"],subject)
@@ -53,7 +61,8 @@ class AccessPolicy:
         for row in self.records.values():
             if row["state"] in ("pending","approved","running","claimed") and row["expires"]<=now:
                 row["state"]="expired"
-                self.audit("expired",row)
+                try:self.audit("expired",row)
+                except Denied:pass  # Local state already fails closed.
     def request(self,principal,session):
         if not authenticated(principal) or not session:raise Denied("Verified sign-in required")
         with self.lock:
@@ -72,10 +81,10 @@ class AccessPolicy:
             rid=secrets.token_urlsafe(18)
             row={"id":rid,"subject":principal.subject,"email":principal.email,"session":session,
                  "state":"pending","expires":min(principal.expires,time.time()+900)}
-            self.records[rid]=row;self.audit("requested",row)
+            self.records[rid]=row;self.audit("requested",row,principal.subject)
             return rid
     def decide(self,admin,rid,approve):
-        if not administrator(admin):raise Denied("Super-admin approval required")
+        if not administrator(admin) or type(approve) is not bool:raise Denied("Super-admin approval required")
         with self.lock:
             self.expire()
             row=self.records.get(rid)
@@ -83,13 +92,13 @@ class AccessPolicy:
             row["state"]="approved" if approve else "rejected"
             row["approver"]=admin.subject
             row["expires"]=min(row["expires"],time.time()+300)
-            self.audit(row["state"],row)
+            self.audit(row["state"],row,admin.subject)
     def revoke(self,admin,rid):
         if not administrator(admin):raise Denied("Super-admin required")
         with self.lock:
             row=self.records.get(rid)
             if not row or row["state"] not in ("pending","approved","running","claimed"):raise Denied("Request not active")
-            row["state"]="revoked";self.audit("revoked",row)
+            row["state"]="revoked";self.audit("revoked",row,admin.subject)
     def pending(self,admin):
         if not administrator(admin):raise Denied("Super-admin required")
         with self.lock:
@@ -108,7 +117,9 @@ class AccessPolicy:
         with self.lock:
             for row in self.records.values():
                 if row["subject"]==principal.subject and row["session"]==session and row["state"] in ("pending","approved","running","claimed"):
-                    row["state"]="revoked";self.audit("logout_revoked",row)
+                    row["state"]="revoked"
+                    try:self.audit("logout_revoked",row,principal.subject)
+                    except Denied:pass  # Logout still revokes local capability.
     @contextmanager
     def activate(self,principal,session,rid):
         if not authenticated(principal):raise Denied("Verified sign-in required")
@@ -119,14 +130,16 @@ class AccessPolicy:
                 raise Denied("Single-use approved grant required")
             row["state"]="running"
             row["expires"]=min(row["expires"],principal.expires)
-            self.audit("run_started",row)
+            self.audit("run_started",row,principal.subject)
         ctx=self.context.set(rid)
         try:yield
         finally:
             self.context.reset(ctx)
             with self.lock:
                 if row["state"] in ("running","claimed"):
-                    row["state"]="used";self.audit("used",row)
+                    row["state"]="used"
+                    try:self.audit("used",row)
+                    except Denied:pass  # Never restore a consumed local grant.
     def claim(self):
         # Called by the host broker, not the browser. A payload flag is not permission.
         rid=self.context.get()
@@ -147,6 +160,13 @@ class AccessPolicy:
         with self.lock:
             self.expire()
             row=self.records.get(rid)
-            return bool(row and row["state"]=="claimed")
+            if not row or row["state"]!="claimed":return False
+            if self.audit_factory:
+                try:return self.audit_factory().claimed(row)
+                except Exception:
+                    row["state"]="revoked"
+                    return False
+            return True
 
-POLICY=AccessPolicy()
+from security_audit import configured_audit
+POLICY=AccessPolicy(configured_audit)

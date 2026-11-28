@@ -83,6 +83,27 @@ class PgTests(unittest.TestCase):
         finally:
             with psycopg.connect(ADMIN) as db:
                 db.execute("ALTER ROLE agents365_budget_runtime RESET default_transaction_isolation")
+    def test_durable_security_lifecycle(self):
+        import time
+        from unittest.mock import patch
+        from access_policy import AccessPolicy,Principal
+        from security_audit import AuditStore
+        self.admin.install_security_audit()
+        self.admin.set_enabled(True)
+        u=Principal("user","u@example.invalid",time.time()+600)
+        a=Principal("admin","a@example.invalid",time.time()+600)
+        policy=AccessPolicy(lambda:AuditStore(self.runtime))
+        with patch.dict(os.environ,{"AGENTS365_SUPER_ADMIN_EMAIL":a.email,"AGENTS365_SUPER_ADMIN_SUB":a.subject}):
+            rid=policy.request(u,"session")
+            policy.decide(a,rid,True)
+            with policy.activate(u,"session",rid):
+                policy.claim()
+                self.runtime.reserve_authorized(rid+":1",rid,"user","admin","scoped-proxy","fixture")
+                policy.revoke(a,rid)
+                with self.assertRaises(BudgetDenied):
+                    self.runtime.reserve_authorized(rid+":2",rid,"user","admin","scoped-proxy","fixture")
+        with psycopg.connect(RUNTIME) as db:
+            with self.assertRaises(psycopg.Error):db.execute("DELETE FROM agents365_budget.security_events")
     def test_user_grant_and_route(self):
         self.admin.set_enabled(True)
         for i in range(2):self.runtime.reserve("r"+str(i),"g","same","admin","scoped-proxy","fixture")

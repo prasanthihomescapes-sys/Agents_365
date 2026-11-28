@@ -69,3 +69,6 @@ Host broker must commit a durable per-request reservation before calling LiteLLM
 
 ## FIN-002 candidate hosted storage
 Financial admission uses a shared external PostgreSQL ledger (transaction lock, database UTC clock, runtime role separate from owner), or local persistent SQLite for DIY. Missing store denies live; no automatic reset or fallback. See [PostgreSQL policy](POSTGRES_FINANCIAL_POLICY.md).
+
+## SEC-002 candidate
+Durable authorization events and atomic claim-to-financial-reservation checks; session grants remain volatile. See [security audit](SECURITY_AUDIT.md).

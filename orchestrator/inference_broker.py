@@ -44,6 +44,8 @@ def budget_for(cfg):
         raise BudgetDenied("Immutable super-admin subject must be pinned")
     ledger=configured()
     if not ledger.ready(route_name(cfg)):raise BudgetDenied("Financial policy disabled")
+    with ledger.tx() as (db,c):
+        db.execute("SELECT 1 FROM security_events LIMIT 1").fetchone()
     return ledger
 
 def enabled():
@@ -142,7 +144,7 @@ def broker(payload,agent):
             outcome_written=False
             try:
                 if not active.is_set() or not POLICY.valid(grant) or config()!=cfg or approver!=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip():raise BrokerUnavailable("Closed")
-                reservation=ledger.reserve(grant+":"+str(attempt),grant,subject,approver,route_name(cfg),cfg[1])
+                reservation=ledger.reserve_authorized(grant+":"+str(attempt),grant,subject,approver,route_name(cfg),cfg[1])
                 if not active.is_set() or not POLICY.valid(grant) or config()!=cfg or approver!=os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip() or not ledger.ready(route_name(cfg)):
                     ledger.finish(reservation,"discarded");outcome_written=True
                     raise BrokerUnavailable("Closed")
