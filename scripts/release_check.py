@@ -30,7 +30,7 @@ def preflight():
         if path.suffix==".py":
             compile(path.read_bytes(),str(path),"exec")
         # These artifact classes must never be versioned.
-        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name!=".env",
+        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name not in {".env","secrets.toml","agents365-auth.toml"} and not (path.name.startswith(".env.") and path.name!=".env.example"),
                 "Forbidden tracked artifact: "+rel)
     run([PY,"-m","pip","check"])
 
@@ -72,17 +72,40 @@ def dashboard():
     from streamlit.testing.v1 import AppTest
     a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
     require(not a.exception,"Dashboard initial rendering failed")
-    a.button[0].click().run()
+    require(any(b.key=="guest_login" for b in a.button),"Login gate missing")
+    require(not any(b.key in ("run_fixture","run_live") for b in a.button),"Demo available before login")
+    a.button(key="guest_login").click().run()
+    require(not a.exception,"Test login failed")
+    require(not any(b.key in ("run_live","request_live") for b in a.button),"Guest has live access")
+    a.button(key="run_fixture").click().run()
     require(not a.exception,"Dashboard interaction failed")
     values={m.label:m.value for m in a.metric}
     require(str(values.get("Evaluated drafts"))=="6",f"Dashboard expected six drafts: {values}")
     require(str(values.get("Other outcomes"))=="0","Unexpected dashboard failure")
+    a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard cache interaction failed")
+    require(any("Reused verified fictional" in c.value for c in a.caption),"Cache hit not disclosed")
+    from demo_service import DEMO
+    from resource_policy import ResourceBusy
+    from unittest.mock import patch
+    with patch.object(DEMO,"run",side_effect=ResourceBusy("synthetic overload",7)):
+        a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard overload interaction failed")
+    require(any("Try again in 7 seconds" in w.value for w in a.warning),"Overload feedback missing")
+    require({m.label:m.value for m in a.metric}==values,"Overload changed previous results")
+    a.checkbox(key="enterprise:life-management").uncheck().run()
+    a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard adapter control failed")
+    changed={m.label:m.value for m in a.metric}
+    require(str(changed.get("Blocked adapters"))=="1","Cache ignored disabled adapter")
+    require(str(changed.get("Evaluated drafts"))=="5","Disabled adapter affected another result")
     print("Public dashboard smoke passed",flush=True)
 
 def main():
     stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
             ("orchestrator_tests",lambda:tests("orchestrator")),("cli_smoke",smoke),("dashboard_smoke",dashboard)]
     evidence={"commit":run(["git","rev-parse","HEAD"],capture=True).strip(),
+              "worktree_dirty":bool(run(["git","status","--porcelain"],capture=True).strip()),
               "started_utc":datetime.now(timezone.utc).isoformat(),"stages":{}}
     dest=os.environ.get("RELEASE_EVIDENCE")
     try:

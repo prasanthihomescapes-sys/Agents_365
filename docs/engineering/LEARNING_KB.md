@@ -23,3 +23,36 @@ Run 46105380590 passed all stages, but the runner forced Node20-targeted actions
 
 ## KB-008 — 2026-11-28 — required-check ambiguity
 At fdb920c, GitHub check-runs reports four checks named test, app github-actions ID 15368. Meeting workflow was path-filtered. Two required checks with shared names or skipped workflows can produce ambiguous/pending merge status. DX-001 gives both stable unique job names and removes path filters. Verify check-runs on new head before activating ruleset.
+
+## KB-009 — 2026-11-28 — LiteLLM dependency risk
+Vendor disclosed compromised PyPI/Docker release 1.107.0 on 2026-10-21: https://docs.litellm.ai/blog/security-incident-oct-21-2026. Select exact published 1.111.0 (https://pypi.org/project/litellm/1.111.0/); provenance listed by PyPI but not independently verified here. Avoid floating versions and unreviewed production installation. Full hash lock, attestation review, isolation and credential scope remain release work. No affected version installed by this change.
+
+## KB-010 — 2026-11-28
+Process-local request counters reset on restart; provider timeouts may still incur charges. FIN-001 uses conservative durable reservations before egress and no automatic refund. Missing/mismatched ledger fails closed. Persistent storage attestation and provider-side cap are separately required; do not trust ephemeral hosting or SDK reported costs as invoice proof.
+
+## KB-011 — 2026-11-28T05:30:25Z
+FIN-002 run 46112384325 failed before dependency install because the new PostgreSQL setup document contained trailing whitespace on three blank lines. Remove whitespace without weakening the gate. Check whitespace in all new documents before committing. PostgreSQL integration still requires a successful fresh run.
+
+## KB-012 — 2026-11-28T05:32:18Z
+PR run 46112501812 passed whitespace and dependency installation but failed PostgreSQL integration: four of five tests errored with TypeError in financial_policy.py reserve(). Root cause: tuple-unpacking a dict-derived PostgreSQL row returns column names rather than values. Fix shared aggregate queries with explicit aliases and named reads, preserving both SQLite and PostgreSQL contracts. Also force READ COMMITTED and synchronous_commit=on before the shared lock, with integration regression against a different role default. Re-run full CI; no pass assumed.
+
+## KB-013 — 2026-11-28 — fixture caching is an execution boundary
+Caching public results is safe only with closed fixed inputs, immutable stored
+values, copied returns, complete control keys and explicit live exclusion. Cache
+hits still consume admission to bound serialization; concurrent cold misses need
+fill exclusion to avoid duplicate workers. Acquire resource admission before a
+one-use grant so overload does not spend approval. Session churn cannot bypass
+the global cap, but process restarts/multiple instances reset or multiply it.
+Application limits are not edge DDoS or OS CPU/RAM guarantees. SEC-003 regressions
+exercise these distinctions; tests and authorship do not constitute independent
+approval.
+
+## KB-014 — 2026-11-28 — platform and checkout evidence
+Windows Python 3.12 local release execution exposes existing POSIX ledger mode,
+open-SQLite cleanup and fixture text-decoding assumptions. Untouched PR #5
+reproduced financial/domain failures. Do not weaken fail-closed storage checks or
+skip tests to fit the workstation; use the declared Linux Python 3.11 CI and track
+Windows support separately. PR workflow metadata identifies the head but default
+checkout tests a synthetic merge commit. Inspect the evidence `commit` and record
+the push-run head and PR merge separately. A dirty working tree is now explicit in
+release evidence to prevent a local baseline SHA being mistaken for tested source.

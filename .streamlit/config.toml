@@ -1,0 +1,10 @@
+[server]
+enableXsrfProtection = true
+enableCORS = true
+enableStaticServing = false
+
+[client]
+showErrorDetails = "none"
+
+[secrets]
+files = [".streamlit/secrets.toml", "/etc/secrets/agents365-auth.toml"]

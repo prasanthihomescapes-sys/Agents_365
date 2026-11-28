@@ -54,3 +54,32 @@ Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda,
 
 ## Maintenance navigation
 [CODEINDEX.md](CODEINDEX.md) maps implementation and residual blast radius. [JOB_DEMO.md](JOB_DEMO.md) illustrates LangChain inside LangGraph. The [ruleset guide](engineering/RULESET_SETUP.md) describes release protection; activation is separate from the versioned JSON proposal.
+
+## INF-001 candidate trust boundary
+Optional fixed-fictional remote inference: adapter → host-owned loopback capability broker → approved OpenAI-compatible provider. Provider keys stay in host. Per-invocation/process quotas and provider quota required; no private data, no automatic fixture masquerading as live. See [setup](INFERENCE_SETUP.md).
+
+## INF-002 LiteLLM-first transport
+The host broker now invokes the pinned LiteLLM Python SDK, with OpenRouter free or scoped existing LiteLLM proxy; no additional service required for demo. Provider quotas and package integrity are release gates. Private local Ollama remains separate. See INFERENCE_SETUP.md.
+
+## SEC-001 security policy boundary
+Visitor → guest deterministic only OR verified Google OIDC → subject/session-bound request → super-admin approval → single-use host-side grant → broker checks → LiteLLM. See [security policy](SECURITY.md). Process-local approvals fail closed on restart; durable audit and OS isolation pending.
+
+## FIN-001 candidate financial gate
+Host broker must commit a durable per-request reservation before calling LiteLLM; immutable ledger identity, daily/lifetime and user/grant limits, conservative monetary cap and persistent kill switch. Single-host persistent SQLite only; external distributed store pending. See [financial policy](FINANCIAL_POLICY.md).
+
+## FIN-002 candidate hosted storage
+Financial admission uses a shared external PostgreSQL ledger (transaction lock, database UTC clock, runtime role separate from owner), or local persistent SQLite for DIY. Missing store denies live; no automatic reset or fallback. See [PostgreSQL policy](POSTGRES_FINANCIAL_POLICY.md).
+
+## SEC-002 candidate
+Durable authorization events and atomic claim-to-financial-reservation checks; session grants remain volatile. See [security audit](SECURITY_AUDIT.md).
+
+## SEC-003 candidate admission and deterministic cache
+Dashboard -> fixed-fixture demo service -> process/session/verified-subject
+admission -> immutable bounded deterministic cache OR approved uncached live run
+-> existing managed Client, adapter, evaluator and broker gates. Overload rejects
+immediately before DB/worker creation or grant consumption; cache hits remain
+rate limited. Cache contains only fictional passed results with controls and
+fixture digest in its key, returning independent copies. See
+[resource protection](RESOURCE_PROTECTION.md) for exact bounds, test coverage and
+residual CPU/RAM, network, restart and multi-process limitations. CLI/legacy entry
+points remain owner-local and outside this public execution boundary.

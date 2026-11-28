@@ -26,3 +26,33 @@ Add explicit LangChain Core LCEL extraction, strict JSON parsing, mocked transpo
 
 ## DX-001 — 2026-11-28 (unreleased)
 Add framework illustration, complete tracked-file index, code dependency and blast-radius maps, ruleset JSON and mobile import guide. Give both CI checks unique names and remove meeting path filters so required checks always report. No runtime changes; new CI and owner import pending.
+
+## INF-001 — 2026-11-28 (unreleased)
+Optional synthetic-only inference broker, fixed free route or scoped LiteLLM alias; disabled by default. Mocked provider tests; no provider key or deployment.
+
+## INF-002 — 2026-11-28 (unreleased)
+Replace broker HTTP provider transport with pinned LiteLLM SDK, no implicit retries or fallback; add SDK import/transport and proxy policy tests. Record supply-chain risk and verification gate. Pending fresh CI and review.
+
+## SEC-001 — 2026-11-28 (unreleased)
+Login gate, guest deterministic mode, verified Google OIDC, super-admin queue, one-use revocable grants enforced at inference broker, secret exclusion, output text sanitization, negative tests and security architecture. Fresh CI and real authentication/provider smoke pending.
+
+## AUD-001 — 2026-11-28 (audit-only)
+Record static whole-codebase findings and sequenced remediation. Preserve green release heads. Owner authorization recorded; independent approval and actual deployment remain separate gates.
+
+## FIN-001 — 2026-11-28 (unreleased)
+Durable single-host financial reservations, count and conservative monetary caps, reported usage/outcome records, persistent kill switch and admin subject pin requirement; independent reviewer contract. Pending new CI and review, no paid provisioning.
+
+## FIN-002 — 2026-11-28 (unreleased)
+External PostgreSQL financial ledger, explicit owner bootstrap, scoped runtime role, transaction-level lock and required disposable DB tests; no provisioning.
+
+## SEC-002 — 2026-11-28 (unreleased)
+Durable authorization lifecycle, actor/session hashes, atomic claim-to-reservation check and explicit migration; fresh CI pending.
+
+## SEC-003 — 2026-11-28 (unreleased)
+Separate branch on green PR #5; bounded global/session/verified-subject concurrency
+and sliding request windows, bounded identity storage, immutable fictional result
+LRU and cold-fill exclusion, cache disclosure and overload UI. Live never cached;
+existing approval/audit/budget gates retained. Add concurrency, cache, authorization
+and interactive regressions plus resource operating guide. No prior head changed,
+merge, deployment, live activation, secret read or paid provisioning. Exact fresh
+CI evidence and independent qualifying review required.

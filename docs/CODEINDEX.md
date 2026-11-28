@@ -11,7 +11,12 @@ flowchart TD
     CL["client_cli.py"]
     LEG["cli.py · app.py · public_demo.py"]
   end
-  UI --> SB["signal_bus.py"]
+  UI --> DEMO["demo_service.py: fixed fixtures / cache / live gate"]
+  DEMO --> RP["resource_policy.py: bounded admission and JSON cache"]
+  DEMO --> SB["signal_bus.py"]
+  DEMO --> POL
+  UI --> POL["access_policy.py: verified identity and grants"]
+  POL --> IB
   CL --> SB
   SB --> DC["domain_contracts.py"]
   SB --> CORE["core.py"]
@@ -31,9 +36,13 @@ flowchart TD
   CH --> LC["LangChain Core"]
   A --> LG["LangGraph"]
   CH --> M["Fixture or local Ollama"]
+  CH --> IB["inference_broker.py via loopback capability"]
+  GW --> IB
+  IB --> FIN["financial_policy.py: durable admission ledger"]
+  FIN --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
   EV --> ME["evals/meeting.py"]
   EV --> EW["evals/workers.py"]
-  UI --> GOLD["evals/golden_domains.py"]
+  DEMO --> GOLD["evals/golden_domains.py"]
   CL --> GOLD
   GOLD --> ME
   LEG -.-> A
@@ -95,7 +104,7 @@ Separate DB files and allowlists are application boundaries, not separately auth
 | domain_workers.py / workers.py | One task function in principle; import failure can affect all workers | Adapter isolation, rubric rejection, draft-only | Shared module import; test all six and legacy worker regression |
 | meeting-to-action/agent.py / chain.py | Executive output, legacy meeting demo; import failure can affect registry startup | Evidence checks, bounded retry, local transport | Semantic errors and shared import coupling; both test suites |
 | SQLite / storage | One domain file, potentially whole client if host or disk fails | Separate files, transactions | Encryption, backup/restore, retention and HA not established |
-| dashboard.py / streamlit_app.py | Public demo presentation and execution initiation | Fictional fixtures, temp DBs | No private authenticated UI; shared host resource exhaustion |
+| dashboard.py / streamlit_app.py / demo_service.py / resource_policy.py | Public demo presentation and execution admission | Fixed fixtures, process/session/subject limits, bounded immutable cache, temp DBs | Process-local only; network/OS/session memory exhaustion still possible; concurrent, cache, authorization and UI regression required |
 | requirements / Dockerfile / CI | All builds or release integrity | Pinned CI actions, dependency check, release tests | Dependency lock, SBOM and stronger scanning pending |
 | docs / ruleset | Maintenance errors or blocked release | PR review, versioned records | Import not automatic; verify saved rules and CI names |
 
@@ -162,3 +171,48 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 
 ## Maintenance rule
 Update this inventory and dependency/blast-radius map whenever adding, moving or changing a module's responsibility. Inspect the complete diff, record ADR and checkpoints and rerun all required checks. The map is not proof of runtime security.
+
+## INF-001 candidate additions
+- `orchestrator/inference_broker.py`: host-owned synthetic-only inference; shared host/process budget and provider availability are residual blast radius. Worker gets temporary loopback token, not provider key.
+- `orchestrator/tests/test_inference_broker.py`: mocked provider quota and access denial tests.
+- `docs/INFERENCE_SETUP.md`: opt-in secrets, provider quotas and live verification.
+
+## INF-002 impact
+SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and host inference broker can affect builds and host credentials; release review must inspect provenance, transitive inventory, quota and provider policy. No new source files. Existing broker tests cover SDK invocation and provider selection without network inference.
+
+## SEC-001 additions and blast radius
+- `.streamlit/config.toml`: secret search, CORS/XSRF, error redaction.
+- `orchestrator/access_policy.py`: host-side principal, super-admin and approval policy, one-use grant lifecycle; shared host/identity blast radius, fail closed on restart.
+- `orchestrator/tests/test_access_policy.py`: spoofing, non-admin denial, session binding, replay, expiry, revoke and restart tests.
+- `docs/SECURITY.md`: policy, threat model, private setup and residual risks.
+- Broker now requires host policy grant in addition to fixture, provider and quota gates. UI is not the authority. Secret paths excluded from Git and release preflight. No new external service.
+
+## AUD-001 independent-review preparation
+- `docs/engineering/CODE_REVIEW_2026-11-28.md`: static full-codebase review, prioritized blast-radius findings and target controls. Audit is author-assisted, not independent approval. See the source for evidence and acceptance criteria.
+
+## FIN-001 candidate additions
+- `orchestrator/financial_policy.py`: single-host durable budget reservation, kill switch and usage evidence; unavailable/mismatched ledger denies remote calls.
+- `orchestrator/tests/test_financial_policy.py`: concurrency/restart, monetary cap, replay and stop tests.
+- `docs/FINANCIAL_POLICY.md`: provisioning and residual financial risk.
+- `docs/engineering/REVIEWER_CONTRACT.md`: independent review role and restrictions.
+
+## FIN-002 additions
+- `orchestrator/postgres_budget.py`: external ledger transport and transaction lock; shared financial admission, no runtime DDL.
+- `orchestrator/sql/financial_policy.sql`: owner-only schema, immutable history and stop function.
+- `orchestrator/sql/runtime_grants.sql`: scoped runtime permissions.
+- `orchestrator/tests_pg/test_postgres_budget.py`: real disposable PostgreSQL integration tests.
+- `docs/POSTGRES_FINANCIAL_POLICY.md`: hosted setup and residual risks.
+
+## SEC-002 additions
+- `orchestrator/security_audit.py`: durable lifecycle validation and current claim evidence.
+- `orchestrator/sql/security_audit.sql`: explicit owner migration and append-only runtime access.
+- `orchestrator/tests/test_security_audit.py`: lifecycle and denial tests.
+- `docs/SECURITY_AUDIT.md`: security audit operation and limitations.
+
+## SEC-003 additions and blast radius
+- `orchestrator/resource_policy.py`: lock-protected admission, bounded hashed identity state and immutable JSON LRU with nonwaiting fill exclusion; shared public-demo failure domain, no distributed/OS isolation.
+- `orchestrator/demo_service.py`: fixed-fixture snapshot, validated controls, admission before work/grants, deterministic-only cache, uncached live path using existing policy and broker.
+- `orchestrator/tests/test_resource_policy.py`: concurrent burst, rate/capacity/expiry/cancellation and bounded cache regressions.
+- `orchestrator/tests/test_demo_service.py`: fixed fixture/control isolation, fresh copies, failure exclusion, live/replay denial and overload preserving grants.
+- `docs/RESOURCE_PROTECTION.md`: limits, semantics, verification, residual risks and rollback.
+- `orchestrator/dashboard.py` uses the service and labels overload/cache outcomes; `scripts/release_check.py` adds interactive cache/overload/control smoke.

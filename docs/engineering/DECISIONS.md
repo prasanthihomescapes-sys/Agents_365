@@ -18,3 +18,17 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-010 | 2026-11-28 | LangChain LCEL inside LangGraph extraction; fixed loopback transport | Explicit framework experience without new external authority | Candidate; CI pending |
 
 | ADR-011 | 2026-11-28 | Two unique always-run required checks from GitHub Actions; one independent approval; no bypass | Avoid ambiguous test context and skipped-check deadlock | Proposed ruleset; owner activation pending |
+
+| ADR-012 | 2026-11-28 | Host-owned synthetic-only broker, scoped provider key and quota | Live demo without worker secrets or private transcript egress | Candidate; independent review and provider verification pending |
+
+| ADR-013 | 2026-11-28 | LiteLLM SDK first; optional separate proxy; exact version pin and provenance review | Provider independence and supply-chain containment | Owner approved architecture; release pending |
+
+| ADR-014 | 2026-11-28 | Verified Google identity, privately configured admin and broker-enforced one-use grant; guest deterministic only | Security as code and no public key exposure | Owner approved direction; candidate, deployment pending |
+
+| ADR-015 | 2026-11-28 | Reserve budget durably before inference; never refund uncertain charges; fail closed on missing storage | Protect owner funds across restart and concurrency | Candidate; hosted durability and provider cap pending |
+
+| ADR-016 | 2026-11-28 | External PostgreSQL for hosted financial ledger; retain SQLite locally | Durable cross-instance admission without Render disk | Candidate; actual hosted TLS/DB and independent review pending |
+
+| ADR-017 | 2026-11-28 | Persist authorization lifecycle and require claimed evidence at financial reservation | Auditability and fail closed | Candidate; no session restoration |
+
+| ADR-018 | 2026-11-28 | Bound public execution before DB/workers/grant activation; cache only immutable fixed fictional passed results; live always uncached | Limit demo resource use without weakening authorization, consuming grants on overload or sharing mutable/private output | SEC-003 candidate; process-local only, edge/OS/distributed protection and independent review outstanding |

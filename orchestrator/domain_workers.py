@@ -40,7 +40,7 @@ def executive(p):
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"meeting-to-action"))
     from agent import build_graph
-    m=build_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"model":p.get("model","qwen2.5:3b"),"attempts":0,"issues":[]})
+    m=build_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"live":p.get("live",False),"model":p.get("model","qwen2.5:3b"),"attempts":0,"issues":[]})
     records=ledger({"items":m["accepted"]})["records"]
     flags=risk({"records":records,"as_of":p["as_of"]})["flags"]
     drafts=followup({"records":records})["drafts"]
