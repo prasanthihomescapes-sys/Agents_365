@@ -1,0 +1,321 @@
+"""Standalone per-client orchestration runtime; trusted handlers only."""
+import hashlib
+import json
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+from jsonschema import validate
+
+POLICY_VERSION = "1"
+LEASE_SECONDS = 300
+TRAIN_COUNT = 5
+HOLDOUT_COUNT = 3
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
+
+def fingerprint(value):
+    return hashlib.sha256(encode(value).encode()).hexdigest()
+
+@dataclass(frozen=True)
+class Contract:
+    name: str
+    version: str
+    kinds: tuple
+    input_schema: dict
+    output_schema: dict
+    rubric_version: str
+    success_metric: str
+    effects: tuple = ("draft",)
+    max_seconds: int = 180
+    max_attempts: int = 2
+
+    @property
+    def identity(self):
+        return f"{self.name}@{self.version}"
+
+    def manifest(self):
+        return dict(name=self.name, version=self.version, kinds=self.kinds,
+                    input_schema=self.input_schema, output_schema=self.output_schema,
+                    rubric_version=self.rubric_version, success_metric=self.success_metric,
+                    effects=self.effects, max_seconds=self.max_seconds, max_attempts=self.max_attempts)
+
+class Registry:
+    def __init__(self):
+        self.entries = {}
+
+    def register(self, contract, handler, evaluator):
+        if contract.identity in self.entries:
+            raise ValueError("Duplicate contract")
+        if not set(contract.effects) <= {"draft", "read_local"}:
+            raise ValueError("External or irreversible effects are forbidden")
+        if not 0 < contract.max_seconds < LEASE_SECONDS or not 1 <= contract.max_attempts <= 2:
+            raise ValueError("Invalid execution budget")
+        self.entries[contract.identity] = (contract, handler, evaluator)
+
+    def eligible(self, kind, payload):
+        candidates = []
+        for identity, (c, _, _) in sorted(self.entries.items()):
+            if kind in c.kinds:
+                try:
+                    validate(payload, c.input_schema)
+                    candidates.append(identity)
+                except Exception:
+                    continue
+        return candidates
+
+class Orchestrator:
+    def __init__(self, db, client, registry, planner=None):
+        if not client or not client.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("Client ID must be alphanumeric with optional - or _")
+        self.client, self.registry, self.planner = client, registry, planner
+        path = Path(db)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+        self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK(slot=1), client TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tasks (
+          id INTEGER PRIMARY KEY, idem TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
+          input_hash TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER DEFAULT 0,
+          lease TEXT, expires REAL, created REAL NOT NULL, finished REAL,
+          route_key TEXT, agent TEXT, mode TEXT, output TEXT, evaluation TEXT, elapsed_ms INTEGER,
+          error TEXT, rule_id INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS reviews (
+          task_id INTEGER PRIMARY KEY REFERENCES tasks(id), accepted INTEGER NOT NULL,
+          reviewer TEXT NOT NULL, created REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rules (
+          id INTEGER PRIMARY KEY, route_key TEXT NOT NULL, agent TEXT NOT NULL,
+          status TEXT NOT NULL, cutoff INTEGER NOT NULL, created REAL NOT NULL, approved_by TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS active_rule ON rules(route_key) WHERE status='active';
+        CREATE TABLE IF NOT EXISTS events (
+          id INTEGER PRIMARY KEY, at REAL NOT NULL, event TEXT NOT NULL, details TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS memory (
+          namespace TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+          owner TEXT NOT NULL, expires REAL NOT NULL, PRIMARY KEY(namespace,key)
+        );
+        """)
+        with self.tx():
+            self.db.execute("INSERT OR IGNORE INTO identity VALUES (1,?)", (client,))
+            if self.db.execute("SELECT client FROM identity WHERE slot=1").fetchone()[0] != client:
+                raise ValueError("Database belongs to a different client")
+
+    @contextmanager
+    def tx(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+
+    def event(self, name, **details):
+        self.db.execute("INSERT INTO events(at,event,details) VALUES (?,?,?)",
+                        (time.time(), name, encode(details)))
+
+    def submit(self, kind, payload, idem):
+        if not idem or not self.registry.eligible(kind, payload):
+            raise ValueError("Missing idempotency key or no eligible contract")
+        if len(encode(payload).encode()) > 100_000:
+            raise ValueError("Payload too large")
+        digest = fingerprint([kind,payload])
+        with self.tx():
+            old = self.db.execute("SELECT id,input_hash FROM tasks WHERE idem=?", (idem,)).fetchone()
+            if old:
+                if old["input_hash"] != digest:
+                    raise ValueError("Idempotency key reused with different input")
+                return old["id"]
+            cur = self.db.execute("INSERT INTO tasks(idem,kind,payload,input_hash,status,created) VALUES (?,?,?,?,?,?)",
+                                  (idem,kind,encode(payload),digest,"queued",time.time()))
+            self.event("submitted", task=cur.lastrowid, kind=kind)
+            return cur.lastrowid
+
+    def claim(self):
+        now = time.time()
+        with self.tx():
+            expired = self.db.execute("SELECT id,attempts FROM tasks WHERE status='running' AND expires<=?", (now,)).fetchall()
+            for row in expired:
+                status = "queued" if row["attempts"] < 2 else "failed"
+                self.db.execute("UPDATE tasks SET status=?,lease=NULL,expires=NULL,error='lease_expired' WHERE id=?", (status,row["id"]))
+                self.event("lease_expired", task=row["id"], status=status)
+            row = self.db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+            if not row:
+                return None
+            lease = uuid.uuid4().hex
+            self.db.execute("UPDATE tasks SET status='running',attempts=attempts+1,lease=?,expires=? WHERE id=?", (lease, now+LEASE_SECONDS,row["id"]))
+            self.event("claimed", task=row["id"])
+            return dict(self.db.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone())
+
+    def route(self, task):
+        payload = json.loads(task["payload"])
+        candidates = self.registry.eligible(task["kind"],payload)
+        if not candidates:
+            raise ValueError("No eligible agent")
+        key = fingerprint([POLICY_VERSION, task["kind"],
+                           [self.registry.entries[i][0].manifest() for i in candidates]])
+        rule = self.db.execute("SELECT id,agent FROM rules WHERE route_key=? AND status='active'", (key,)).fetchone()
+        if rule and rule["agent"] in candidates:
+            return key,rule["agent"],"rule",rule["id"]
+        if len(candidates)==1:
+            return key,candidates[0],"static",None
+        if self.planner is None:
+            raise ValueError("Multiple eligible agents: configure constrained planner")
+        # Planner sees metadata only, not the task payload. It cannot add capabilities.
+        chosen = self.planner(task["kind"], [self.registry.entries[i][0].manifest() for i in candidates])
+        if chosen not in candidates:
+            raise ValueError("Planner chose an ineligible agent")
+        return key,chosen,"inference",None
+
+    def run_one(self):
+        task = self.claim()
+        if not task:
+            return None
+        started = time.monotonic()
+        route_key=agent=mode=rule_id=None
+        output=evaluation=None
+        status,error="failed","execution_error"
+        max_attempts=2
+        try:
+            route_key,agent,mode,rule_id = self.route(task)
+            contract,handler,evaluator = self.registry.entries[agent]
+            max_attempts=contract.max_attempts
+            # All managed invocations pass through this boundary.
+            payload=json.loads(task["payload"])
+            validate(payload,contract.input_schema)
+            output=handler(payload)
+            validate(output,contract.output_schema)
+            evaluation=evaluator(payload,output)
+            if not isinstance(evaluation,dict) or type(evaluation.get("passed")) is not bool:
+                raise ValueError("Invalid evaluation result")
+            if time.monotonic()-started > contract.max_seconds:
+                raise TimeoutError("Execution budget exceeded")
+            status="review" if evaluation["passed"] else "failed"
+            error=None if evaluation["passed"] else "rubric_failed"
+        except Exception as exc:
+            # Do not expose raw exception strings or payloads to telemetry.
+            error=type(exc).__name__
+            output=None
+            evaluation=None
+            if task["attempts"] < max_attempts:
+                status="queued"
+        elapsed=int((time.monotonic()-started)*1000)
+        with self.tx():
+            cur=self.db.execute("""UPDATE tasks SET status=?,route_key=?,agent=?,mode=?,rule_id=?,output=?,
+                evaluation=?,elapsed_ms=?,error=?,finished=?,lease=NULL,expires=NULL
+                WHERE id=? AND lease=? AND status='running'""",
+                (status,route_key,agent,mode,rule_id,encode(output) if output is not None else None,
+                 encode(evaluation) if evaluation is not None else None,elapsed,error,time.time(),
+                 task["id"],task["lease"]))
+            if cur.rowcount != 1:
+                raise RuntimeError("Lost lease; stale result discarded")
+            self.event("execution",task=task["id"],agent=agent,mode=mode,status=status,elapsed_ms=elapsed,error=error)
+            if rule_id and status in ("failed","queued"):
+                self._revoke(rule_id,"execution_failure")
+        return task["id"]
+
+    def review(self, task_id, accepted, reviewer):
+        if not reviewer or type(accepted) is not bool:
+            raise ValueError("Owner review required")
+        with self.tx():
+            t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not t or t["status"]!="review":
+                raise ValueError("Task is not awaiting review")
+            self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)",(task_id,int(accepted),reviewer,time.time()))
+            self.db.execute("UPDATE tasks SET status=? WHERE id=?",("succeeded" if accepted else "rejected",task_id))
+            self.event("reviewed",task=task_id,accepted=accepted,reviewer=reviewer)
+            if t["rule_id"] and not accepted:
+                self._revoke(t["rule_id"],"owner_rejected")
+
+    def _observations(self,key,cutoff=0,upper=None):
+        sql="""SELECT t.id,t.agent,t.input_hash,t.status,t.mode,r.accepted FROM tasks t
+               LEFT JOIN reviews r ON r.task_id=t.id
+               WHERE t.route_key=? AND t.id>?"""
+        args=[key,cutoff]
+        if upper is not None:
+            sql+=" AND t.id<=?"; args.append(upper)
+        return self.db.execute(sql+" ORDER BY t.id",args).fetchall()
+
+    @staticmethod
+    def _evidence(rows,agent,minimum):
+        # Conservative: every observation must be independently reviewed, accepted,
+        # inference-routed to this same agent, and distinct in input.
+        return (len({r["input_hash"] for r in rows})>=minimum and
+                all(r["status"]=="succeeded" and r["accepted"]==1 and
+                    r["mode"]=="inference" and r["agent"]==agent for r in rows))
+
+    def propose(self, task_id):
+        with self.tx():
+            t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not t or t["mode"]!="inference" or t["status"]!="succeeded":
+                raise ValueError("Select a reviewed inference task")
+            rows=self._observations(t["route_key"],upper=task_id)
+            if not self._evidence(rows,t["agent"],TRAIN_COUNT):
+                raise ValueError("Insufficient clean, distinct, owner-reviewed training evidence")
+            cur=self.db.execute("INSERT INTO rules(route_key,agent,status,cutoff,created) VALUES (?,?,?,?,?)",
+                                (t["route_key"],t["agent"],"candidate",task_id,time.time()))
+            self.event("rule_proposed",rule=cur.lastrowid,agent=t["agent"])
+            return cur.lastrowid
+
+    def promote(self, rule_id, approver):
+        if not approver:
+            raise ValueError("Owner approval required")
+        with self.tx():
+            rule=self.db.execute("SELECT * FROM rules WHERE id=? AND status='candidate'",(rule_id,)).fetchone()
+            if not rule:
+                raise ValueError("Candidate not found")
+            training=self._observations(rule["route_key"],upper=rule["cutoff"])
+            holdout=self._observations(rule["route_key"],cutoff=rule["cutoff"])
+            if (not self._evidence(training,rule["agent"],TRAIN_COUNT) or
+                not self._evidence(holdout,rule["agent"],HOLDOUT_COUNT) or
+                {r["input_hash"] for r in training} & {r["input_hash"] for r in holdout}):
+                raise ValueError("Independent holdout gate not satisfied")
+            self.db.execute("UPDATE rules SET status='active',approved_by=? WHERE id=?",(approver,rule_id))
+            self.event("rule_promoted",rule=rule_id,approver=approver)
+
+    def _revoke(self,rule_id,reason):
+        self.db.execute("UPDATE rules SET status='revoked' WHERE id=? AND status='active'",(rule_id,))
+        self.event("rule_revoked",rule=rule_id,reason=reason)
+
+    def revoke(self,rule_id,owner):
+        if not owner:
+            raise ValueError("Owner required")
+        with self.tx():
+            self._revoke(rule_id,"owner:"+owner)
+
+    def remember(self,namespace,key,value,owner,ttl_seconds=86400):
+        if not namespace or not key or not owner or not 0 < ttl_seconds <= 30*86400:
+            raise ValueError("Explicit owner, namespace and bounded TTL required")
+        if len(encode(value)) > 4096:
+            raise ValueError("Memory record too large")
+        with self.tx():
+            self.db.execute("INSERT OR REPLACE INTO memory VALUES (?,?,?,?,?)",
+                            (namespace,key,encode(value),owner,time.time()+ttl_seconds))
+            self.event("memory_written",namespace=namespace,key=key,owner=owner)
+
+    def recall(self,namespace,key):
+        row=self.db.execute("SELECT value FROM memory WHERE namespace=? AND key=? AND expires>?",
+                            (namespace,key,time.time())).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def metrics(self):
+        return [dict(row) for row in self.db.execute("""SELECT agent,mode,status,count(*) AS tasks,
+                round(avg(elapsed_ms),1) AS avg_ms FROM tasks GROUP BY agent,mode,status ORDER BY agent,mode,status""")]
+
+    def get(self,task_id):
+        row=self.db.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
+        return dict(row) if row else None
