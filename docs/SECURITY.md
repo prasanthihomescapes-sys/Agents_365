@@ -44,3 +44,10 @@ FIN-001 candidate additionally requires immutable admin subject pin, durable fin
 FIN-002 adds TLS-verified external PostgreSQL with separately scoped runtime and operator roles; hosted configuration pending. See [external ledger](POSTGRES_FINANCIAL_POLICY.md).
 
 SEC-002 requires explicit authorization audit migration and a current durable claim before reservation. See [security audit](SECURITY_AUDIT.md).
+
+SEC-003 adds bounded public-demo admission and immutable deterministic fixture
+caching before worker/database creation. Verified-subject and server-session
+limits supplement a global process cap; live grants and accounting are unchanged
+and every live attempt bypasses the cache. This supersedes the absence of
+application workload limits described above, not the remaining edge/OS isolation
+requirements. See [resource protection](RESOURCE_PROTECTION.md).

@@ -47,3 +47,12 @@ External PostgreSQL financial ledger, explicit owner bootstrap, scoped runtime r
 
 ## SEC-002 — 2026-11-28 (unreleased)
 Durable authorization lifecycle, actor/session hashes, atomic claim-to-reservation check and explicit migration; fresh CI pending.
+
+## SEC-003 — 2026-11-28 (unreleased)
+Separate branch on green PR #5; bounded global/session/verified-subject concurrency
+and sliding request windows, bounded identity storage, immutable fictional result
+LRU and cold-fill exclusion, cache disclosure and overload UI. Live never cached;
+existing approval/audit/budget gates retained. Add concurrency, cache, authorization
+and interactive regressions plus resource operating guide. No prior head changed,
+merge, deployment, live activation, secret read or paid provisioning. Exact fresh
+CI evidence and independent qualifying review required.

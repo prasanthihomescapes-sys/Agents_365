@@ -82,12 +82,30 @@ def dashboard():
     values={m.label:m.value for m in a.metric}
     require(str(values.get("Evaluated drafts"))=="6",f"Dashboard expected six drafts: {values}")
     require(str(values.get("Other outcomes"))=="0","Unexpected dashboard failure")
+    a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard cache interaction failed")
+    require(any("Reused verified fictional" in c.value for c in a.caption),"Cache hit not disclosed")
+    from demo_service import DEMO
+    from resource_policy import ResourceBusy
+    from unittest.mock import patch
+    with patch.object(DEMO,"run",side_effect=ResourceBusy("synthetic overload",7)):
+        a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard overload interaction failed")
+    require(any("Try again in 7 seconds" in w.value for w in a.warning),"Overload feedback missing")
+    require({m.label:m.value for m in a.metric}==values,"Overload changed previous results")
+    a.checkbox(key="enterprise:life-management").uncheck().run()
+    a.button(key="run_fixture").click().run()
+    require(not a.exception,"Dashboard adapter control failed")
+    changed={m.label:m.value for m in a.metric}
+    require(str(changed.get("Blocked adapters"))=="1","Cache ignored disabled adapter")
+    require(str(changed.get("Evaluated drafts"))=="5","Disabled adapter affected another result")
     print("Public dashboard smoke passed",flush=True)
 
 def main():
     stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
             ("orchestrator_tests",lambda:tests("orchestrator")),("cli_smoke",smoke),("dashboard_smoke",dashboard)]
     evidence={"commit":run(["git","rev-parse","HEAD"],capture=True).strip(),
+              "worktree_dirty":bool(run(["git","status","--porcelain"],capture=True).strip()),
               "started_utc":datetime.now(timezone.utc).isoformat(),"stages":{}}
     dest=os.environ.get("RELEASE_EVIDENCE")
     try:

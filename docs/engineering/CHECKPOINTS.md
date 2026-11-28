@@ -32,3 +32,67 @@ FIN-001 exact head 783d50622eb2a9ee819cf140d155d608c9ca4a7c: [release PR CI 4610
 
 ## CP-013 — 2026-11-28T05:40:54Z
 FIN-002 exact head 177d4d4a54f19408d8e28a929cf96d9433efe12d, [release CI 46113107109](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46113107109): 6 PostgreSQL, 10 meeting, 44 orchestrator tests; all release stages passed; all four runs green. PR #4 ready for independent review. SEC-002 separate, CI pending.
+
+## CP-014 — 2026-11-28T08:49Z–09:02Z verification
+GitHub read-only recheck: PRs #1–#5 open, non-draft, unmerged; all exact-head
+push/PR workflow runs successful; no submitted reviews on any of the five PRs.
+Release job logs inspected, not only workflow badges:
+
+| PR | Preserved head SHA | Release PR run | Meeting PR run | Tests in release log |
+|---|---|---|---|---|
+| 1 | d85653eedb607898c36d17735a2ce7036c38d349 | 46106768454 | 46106768414 | 10 meeting + 19 orchestrator |
+| 2 | 424d51091aa4cc7515374347279c97c440723021 | 46108411041 | 46108410988 | 10 + 33 |
+| 3 | 783d50622eb2a9ee819cf140d155d608c9ca4a7c | 46109366415 | 46109366449 | 10 + 44 |
+| 4 | 177d4d4a54f19408d8e28a929cf96d9433efe12d | 46113107109 | 46113107119 | 10 + 44 + 6 PostgreSQL |
+| 5 | 6609a7c870def8ef5a777040a8ed1839ac292d36 | 46124080788 | 46124080775 | 10 + 50 + 7 PostgreSQL |
+
+Run URLs use `https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/`
+plus the run ID. Dinnu251 permission API returns `read`; no qualifying independent
+approval exists. Ruleset 28279666 is active on main: one approval, stale-review
+dismissal, last-push approval, resolved review threads, strict required checks
+`Agents365 release gate` and `Agents365 meeting regression` from app 15368, no
+bypass actors; current user cannot bypass. Permissions/rules were not changed.
+
+Owner confirmed Render workspace tea-dc54l7m1egvs73aijp90 for read-only checks.
+Service srv-dc54m2ei0phs73ccu8j0 (`agents365`) targets only this repository/main,
+free instance, one instance, PR previews off, auto-deploy trigger `checksPass`.
+Latest deploy dep-dc556461egvs73akd9c0 is `live` on main
+874c37e4727ca754183ee0304bebd327aedaf109, finished 2026-11-28T04:07:02Z.
+Public `/_stcore/health` returned 200 `ok`. This is health/deployment evidence, not
+candidate UI verification or proof of private environment settings. No secrets,
+environment values or runtime logs were read; no Render mutation occurred.
+
+SEC-003 branch `feature/public-demo-resource-protection` starts at the preserved
+PR #5 SHA. Scope recorded before implementation. Fresh candidate CI and independent
+review remain pending; previous review boundaries and main remain unchanged.
+
+## CP-015 — 2026-11-28T09:08Z — exact-head evidence and local limitation
+Inspected push-job release evidence (which checks out the actual head) separately
+from PR evidence (which checks out GitHub's synthetic merge commit):
+
+| PR | Exact-head release run | Tested PR merge SHA |
+|---|---|---|
+| 1 | 46107306151 | 89e888a6e81ba8c341149ba26e6ea1696d33338d |
+| 2 | 46108769169 | 1cb2c5aef3db76ce35c027835216d64e48444496 |
+| 3 | 46112315314 | dc3ffd61fdeb8aac5566d0afeecc6a2bbed2440b |
+| 4 | 46123999300 | 0f495ed6e479d55bae33b360d467fe1d8d060c6b |
+| 5 | 46124065399 | 159bec5c5eadd6c2a8673f5764ae820b6feef244 |
+
+Each push evidence `commit` equals its preserved head in CP-014 and all five
+release stages passed; test counts match CP-014. Both required job names and
+successful conclusions verified for each PR's head.
+
+Local SEC-003 working-tree validation used a fresh Windows Python 3.12.14 venv
+with the repository requirements (CI remains Linux Python 3.11). Whitespace,
+compilation, dependency check, 10 meeting tests and 13 focused admission/cache
+tests passed. The full release attempt at 09:03:55Z–09:04:26Z failed in the
+71-test orchestrator suite: 4 failures and 21 errors, no skips; CLI/dashboard
+stages were not reached. POSIX ledger mode enforcement rejects Windows files;
+SQLite cleanup hits Windows file locking; executive fixture execution encounters
+UnicodeDecodeError. The new real-fixture regression exposes the same failure.
+Untouched PR #5 was exported separately and reproduced all 9 financial test
+errors and 3 domain subtest failures on this machine. No permission check,
+regression or skip gate was weakened; Windows support is a separate follow-up.
+The local evidence labels the baseline HEAD with uncommitted changes, not a
+certified candidate. Release evidence now includes `worktree_dirty` to make this
+distinction explicit. New Linux exact-head/PR CI is required before any pass claim.

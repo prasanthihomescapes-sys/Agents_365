@@ -11,7 +11,10 @@ flowchart TD
     CL["client_cli.py"]
     LEG["cli.py · app.py · public_demo.py"]
   end
-  UI --> SB["signal_bus.py"]
+  UI --> DEMO["demo_service.py: fixed fixtures / cache / live gate"]
+  DEMO --> RP["resource_policy.py: bounded admission and JSON cache"]
+  DEMO --> SB["signal_bus.py"]
+  DEMO --> POL
   UI --> POL["access_policy.py: verified identity and grants"]
   POL --> IB
   CL --> SB
@@ -39,7 +42,7 @@ flowchart TD
   FIN --> SDK["LiteLLM SDK: approved free route or scoped proxy"]
   EV --> ME["evals/meeting.py"]
   EV --> EW["evals/workers.py"]
-  UI --> GOLD["evals/golden_domains.py"]
+  DEMO --> GOLD["evals/golden_domains.py"]
   CL --> GOLD
   GOLD --> ME
   LEG -.-> A
@@ -101,7 +104,7 @@ Separate DB files and allowlists are application boundaries, not separately auth
 | domain_workers.py / workers.py | One task function in principle; import failure can affect all workers | Adapter isolation, rubric rejection, draft-only | Shared module import; test all six and legacy worker regression |
 | meeting-to-action/agent.py / chain.py | Executive output, legacy meeting demo; import failure can affect registry startup | Evidence checks, bounded retry, local transport | Semantic errors and shared import coupling; both test suites |
 | SQLite / storage | One domain file, potentially whole client if host or disk fails | Separate files, transactions | Encryption, backup/restore, retention and HA not established |
-| dashboard.py / streamlit_app.py | Public demo presentation and execution initiation | Fictional fixtures, temp DBs | No private authenticated UI; shared host resource exhaustion |
+| dashboard.py / streamlit_app.py / demo_service.py / resource_policy.py | Public demo presentation and execution admission | Fixed fixtures, process/session/subject limits, bounded immutable cache, temp DBs | Process-local only; network/OS/session memory exhaustion still possible; concurrent, cache, authorization and UI regression required |
 | requirements / Dockerfile / CI | All builds or release integrity | Pinned CI actions, dependency check, release tests | Dependency lock, SBOM and stronger scanning pending |
 | docs / ruleset | Maintenance errors or blocked release | PR review, versioned records | Import not automatic; verify saved rules and CI names |
 
@@ -205,3 +208,11 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/sql/security_audit.sql`: explicit owner migration and append-only runtime access.
 - `orchestrator/tests/test_security_audit.py`: lifecycle and denial tests.
 - `docs/SECURITY_AUDIT.md`: security audit operation and limitations.
+
+## SEC-003 additions and blast radius
+- `orchestrator/resource_policy.py`: lock-protected admission, bounded hashed identity state and immutable JSON LRU with nonwaiting fill exclusion; shared public-demo failure domain, no distributed/OS isolation.
+- `orchestrator/demo_service.py`: fixed-fixture snapshot, validated controls, admission before work/grants, deterministic-only cache, uncached live path using existing policy and broker.
+- `orchestrator/tests/test_resource_policy.py`: concurrent burst, rate/capacity/expiry/cancellation and bounded cache regressions.
+- `orchestrator/tests/test_demo_service.py`: fixed fixture/control isolation, fresh copies, failure exclusion, live/replay denial and overload preserving grants.
+- `docs/RESOURCE_PROTECTION.md`: limits, semantics, verification, residual risks and rollback.
+- `orchestrator/dashboard.py` uses the service and labels overload/cache outcomes; `scripts/release_check.py` adds interactive cache/overload/control smoke.
