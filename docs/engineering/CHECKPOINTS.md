@@ -11,3 +11,6 @@ For each candidate record commit, run URL, test counts, dependency manifest, kno
 
 ## CP-005 — 2026-11-28T03:59:43Z
 [Run 46105380590](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105380590), exact SHA 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d. Job logs verified: 5 meeting tests + 19 orchestrator tests; preflight, CLI and interactive dashboard smoke passed; evidence artifact uploaded. Node20 deprecation warning remains. This is a branch checkpoint, not a production deployment.
+
+## CP-006 — 2026-11-28T04:10:27Z (job evidence)
+Candidate fdb920c6983a5165c430436b3f43ffe9f7c7f21a. [Full PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218246) verified 10 meeting + 19 orchestrator tests, all five release stages and no CI warning annotations in inspected logs. [Meeting PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218195) also passed. All four push/PR runs green. Not deployed. DX-001 documentation and check naming require fresh CI.

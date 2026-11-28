@@ -51,3 +51,6 @@ See engineering/DEVELOPMENT_SOP.md, DECISIONS.md, CHANGELOG.md, CHECKPOINTS.md a
 
 ## JD-001 framework composition
 Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda, strict JSON validation, JsonOutputParser) inside LangGraph's extract node; the graph validates evidence, conditionally retries at most twice, then drafts. Public fixtures use deterministic transport; private local inference uses fixed loopback Ollama, no redirects/proxies. Live inference remains unverified. The control plane independently grades returned results.
+
+## Maintenance navigation
+[CODEINDEX.md](CODEINDEX.md) maps implementation and residual blast radius. [JOB_DEMO.md](JOB_DEMO.md) illustrates LangChain inside LangGraph. The [ruleset guide](engineering/RULESET_SETUP.md) describes release protection; activation is separate from the versioned JSON proposal.

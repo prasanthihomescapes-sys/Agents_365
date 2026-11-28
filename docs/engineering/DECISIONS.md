@@ -16,3 +16,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-009 | 2026-11-28 | Pin verified Node24-compatible GitHub Actions to full commit SHAs | Reproducible CI and deprecation remediation | Implementation proposed; fresh CI required |
 
 | ADR-010 | 2026-11-28 | LangChain LCEL inside LangGraph extraction; fixed loopback transport | Explicit framework experience without new external authority | Candidate; CI pending |
+
+| ADR-011 | 2026-11-28 | Two unique always-run required checks from GitHub Actions; one independent approval; no bypass | Avoid ambiguous test context and skipped-check deadlock | Proposed ruleset; owner activation pending |

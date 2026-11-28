@@ -19,3 +19,9 @@ The [original meeting MVP](meeting-to-action/README.md) is retained for compatib
 
 ## Job demo: LangGraph + LangChain Core (candidate)
 The executive workflow uses LangChain LCEL for prompts, transport and structured JSON, and LangGraph for state, evidence verification and bounded conditional retries. Public fixture uses deterministic transport; live local Ollama requires separate validation. See [job demo guide](docs/JOB_DEMO.md). Candidate not released until CI and review pass.
+
+## Engineering navigation
+- [Recruiter demo with framework illustration](docs/JOB_DEMO.md)
+- [Code index, dependency graphs and blast radius](docs/CODEINDEX.md)
+- [High-level design](docs/HLD.md)
+- [Main branch ruleset and import instructions](docs/engineering/RULESET_SETUP.md)

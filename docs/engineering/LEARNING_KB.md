@@ -20,3 +20,6 @@ Evidence: [run 46105337474](https://github.com/prasanthihomescapes-sys/Agents_36
 
 ## KB-007 — 2026-11-28T03:59:40Z — action runtime warning
 Run 46105380590 passed all stages, but the runner forced Node20-targeted actions to Node24. Verified upstream action.yml runtime declarations at pinned SHAs. Remediation: upgrade both workflows to explicit Node24-compatible actions, preserving validation requirements. Validate the new candidate and inspect warnings before closing this finding. Avoid silencing runtime warnings through environment flags.
+
+## KB-008 — 2026-11-28 — required-check ambiguity
+At fdb920c, GitHub check-runs reports four checks named test, app github-actions ID 15368. Meeting workflow was path-filtered. Two required checks with shared names or skipped workflows can produce ambiguous/pending merge status. DX-001 gives both stable unique job names and removes path filters. Verify check-runs on new head before activating ruleset.

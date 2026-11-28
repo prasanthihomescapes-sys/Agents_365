@@ -23,3 +23,6 @@ Hardened CI verified green at 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d (24 tests
 
 ## JD-001 — 2026-11-28 (unreleased)
 Add explicit LangChain Core LCEL extraction, strict JSON parsing, mocked transport and correction-loop regression tests, and readable meeting draft panels. Full release CI and independent review required.
+
+## DX-001 — 2026-11-28 (unreleased)
+Add framework illustration, complete tracked-file index, code dependency and blast-radius maps, ruleset JSON and mobile import guide. Give both CI checks unique names and remove meeting path filters so required checks always report. No runtime changes; new CI and owner import pending.

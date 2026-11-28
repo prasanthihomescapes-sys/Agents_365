@@ -1,18 +1,13 @@
 name: Meeting-to-Action CI
 on:
   push:
-    paths:
-      - 'meeting-to-action/**'
-      - '.github/workflows/meeting-to-action.yml'
   pull_request:
-    paths:
-      - 'meeting-to-action/**'
-      - '.github/workflows/meeting-to-action.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
+    name: Agents365 meeting regression
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
