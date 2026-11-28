@@ -1,31 +1,45 @@
 name: Orchestrator CI
 on:
   push:
-    paths:
-      - 'orchestrator/**'
-      - 'meeting-to-action/**'
-      - '.github/workflows/orchestrator.yml'
   pull_request:
-    paths:
-      - 'orchestrator/**'
-      - 'meeting-to-action/**'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
+    name: Agents365 release gate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.11'
-      - run: pip install -r orchestrator/requirements.txt
-      - working-directory: orchestrator
+      - name: Check candidate whitespace
         run: |
-          python -m unittest discover -s tests -v
-          python cli.py --client ci --db /tmp/agents365-ci.db submit --demo --idempotency-key ci-demo
-          python cli.py --client ci --db /tmp/agents365-ci.db run
-          python cli.py --client ci --db /tmp/agents365-ci.db review 1 --owner ci --accept
-          python cli.py --client ci --db /tmp/agents365-ci.db metrics
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --check "${{ github.event.pull_request.base.sha }}" HEAD
+          else
+            git diff --check HEAD^ HEAD
+          fi
+      - name: Clean dependency install
+        run: python -m pip install -r requirements.txt
+      - name: Release validation
+        run: RELEASE_EVIDENCE="$RUNNER_TEMP/agents365-release-evidence.json" python scripts/release_check.py
+      - name: Dependency inventory
+        if: always()
+        run: python -m pip freeze > "${{ runner.temp }}/agents365-dependencies.txt"
+      - name: Upload audit evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/agents365-release-evidence.json
+            ${{ runner.temp }}/agents365-dependencies.txt
+          if-no-files-found: warn

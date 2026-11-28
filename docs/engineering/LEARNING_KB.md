@@ -1,0 +1,25 @@
+# Engineering learning knowledge base
+
+## KB-001 — 2026-11-28T03:48:48Z — malformed source
+Evidence: [run 46104593113](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46104593113), job 140854389869. SyntaxError in core.py prevented test modules from importing. Root cause: overly broad text replacement modified both adapter event construction and runtime identity assignment. Corrective change b1cca463f69e314cbcb9947d30785b1bfc6113ff. Prevention: compile every tracked Python file before tests; use exact replacement anchors and inspect full diff.
+
+## KB-002 — 2026-11-28T03:48:17Z — unit tests insufficient
+Evidence: [run 46104545170](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46104545170), job 140854242323. Eleven tests passed but CLI review failed: task not awaiting review. Prevention: smoke-test real CLI lifecycle and assert intermediate state; never infer release readiness from a green subset.
+
+## KB-003 — 2026-11-28T03:56:23Z — CI runner warnings
+Evidence: [run 46105156024](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105156024). Node.js 20 action runtime deprecation warning. Track supported action upgrades and verify them in isolated PRs.
+
+## KB-004 — 2026-11-28 — deployment and release mismatch
+Render reported live on the original meeting-demo SHA even though the repository had moved forward. A public URL or configured auto-deploy is not evidence of current code deployment. Always compare deployed SHA and candidate SHA and exercise the deployed UI.
+
+## KB-005 — 2026-11-28 — architectural gaps
+A subprocess is not a hostile-code sandbox; domain DB separation is not authenticated RBAC; golden arithmetic is not proof of general semantic correctness. These remain explicit release blockers for real customer data.
+
+## KB-006 — 2026-11-28T03:58:26Z — release workflow validation failure
+Evidence: [run 46105337474](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105337474) completed with failure and no jobs. Likely cause: runner.temp was referenced in job-level env, before the runner context exists. Correction: move path resolution into the release-validation step using RUNNER_TEMP (commit 10b4cea6ffccf9f300d5cd97b42b3b7961f4e694). [Corrected run](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105366620) was queued at inspection; success not asserted. Prevention: add workflow-specific validation (e.g. actionlint) to preflight in a later change and inspect run/job creation before interpreting status.
+
+## KB-007 — 2026-11-28T03:59:40Z — action runtime warning
+Run 46105380590 passed all stages, but the runner forced Node20-targeted actions to Node24. Verified upstream action.yml runtime declarations at pinned SHAs. Remediation: upgrade both workflows to explicit Node24-compatible actions, preserving validation requirements. Validate the new candidate and inspect warnings before closing this finding. Avoid silencing runtime warnings through environment flags.
+
+## KB-008 — 2026-11-28 — required-check ambiguity
+At fdb920c, GitHub check-runs reports four checks named test, app github-actions ID 15368. Meeting workflow was path-filtered. Two required checks with shared names or skipped workflows can produce ambiguous/pending merge status. DX-001 gives both stable unique job names and removes path filters. Verify check-runs on new head before activating ruleset.

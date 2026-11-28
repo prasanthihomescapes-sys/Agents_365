@@ -1,0 +1,16 @@
+# Checkpoints and evidence
+
+| ID | UTC time / source | Commit / evidence | Assessment |
+|---|---|---|---|
+| CP-001 | 2026-11-28T03:48:48Z | [run 46104593113](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46104593113) | Syntax failure, not releasable |
+| CP-002 | 2026-11-28T03:56:22Z | [run 46105156024](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105156024), a2e85ce5523eb39d4faf56ff446adf8b4a0b42d7 | 19 orchestrator tests passed |
+| CP-003 | 2026-11-28T03:56:15Z (commit time) | 874c37e4727ca754183ee0304bebd327aedaf109 | Development branch baseline; exact root README commit not separately CI-certified |
+| CP-004 | 2026-11-28T03:32:52Z | Render deploy dep-dc54m36i0phs73ccuasg, commit 4d9c598c5aaf5a2e4f4f0c2607d994d47792b5a9 | Original meeting demo reported live; not v0.4 |
+
+For each candidate record commit, run URL, test counts, dependency manifest, known limitations, approval, deploy ID, deployed SHA and rollback SHA. Never label pending as passed. CI artifact timestamps are authoritative; append records after inspection.
+
+## CP-005 — 2026-11-28T03:59:43Z
+[Run 46105380590](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46105380590), exact SHA 0236dbbb58b15941b1a7f0351ca1921bd22ebe9d. Job logs verified: 5 meeting tests + 19 orchestrator tests; preflight, CLI and interactive dashboard smoke passed; evidence artifact uploaded. Node20 deprecation warning remains. This is a branch checkpoint, not a production deployment.
+
+## CP-006 — 2026-11-28T04:10:27Z (job evidence)
+Candidate fdb920c6983a5165c430436b3f43ffe9f7c7f21a. [Full PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218246) verified 10 meeting + 19 orchestrator tests, all five release stages and no CI warning annotations in inspected logs. [Meeting PR CI](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/46106218195) also passed. All four push/PR runs green. Not deployed. DX-001 documentation and check naming require fresh CI.
