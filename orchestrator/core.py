@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Callable
 from jsonschema import validate
 
-POLICY_VERSION = "1"
+from evals.gates import ExecutionGate, grade
+
+POLICY_VERSION = "2"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
@@ -34,6 +36,7 @@ class Contract:
     effects: tuple = ("draft",)
     max_seconds: int = 180
     max_attempts: int = 2
+    steps: tuple = ("execute",)
 
     @property
     def identity(self):
@@ -43,13 +46,15 @@ class Contract:
         return dict(name=self.name, version=self.version, kinds=self.kinds,
                     input_schema=self.input_schema, output_schema=self.output_schema,
                     rubric_version=self.rubric_version, success_metric=self.success_metric,
-                    effects=self.effects, max_seconds=self.max_seconds, max_attempts=self.max_attempts)
+                    effects=self.effects, max_seconds=self.max_seconds, max_attempts=self.max_attempts, steps=self.steps)
 
 class Registry:
     def __init__(self):
         self.entries = {}
 
     def register(self, contract, handler, evaluator):
+        if contract.steps != ("execute",):
+            raise ValueError("Only the host-mediated execute step is supported in this release")
         if contract.identity in self.entries:
             raise ValueError("Duplicate contract")
         if not set(contract.effects) <= {"draft", "read_local"}:
@@ -93,6 +98,24 @@ class Orchestrator:
           route_key TEXT, agent TEXT, mode TEXT, output TEXT, evaluation TEXT, elapsed_ms INTEGER,
           error TEXT, rule_id INTEGER
         );
+        CREATE TABLE IF NOT EXISTS submissions (
+          idem TEXT PRIMARY KEY, input_hash TEXT NOT NULL, task_id INTEGER NOT NULL REFERENCES tasks(id)
+        );
+        CREATE INDEX IF NOT EXISTS tasks_input_hash ON tasks(input_hash);
+        CREATE TABLE IF NOT EXISTS attempt_plans (
+          task_id INTEGER NOT NULL REFERENCES tasks(id), attempt INTEGER NOT NULL,
+          agent_identity TEXT NOT NULL, plan_hash TEXT NOT NULL, plan TEXT NOT NULL, created REAL NOT NULL,
+          PRIMARY KEY(task_id,attempt)
+        );
+        CREATE TABLE IF NOT EXISTS attempt_grades (
+          task_id INTEGER NOT NULL REFERENCES tasks(id), attempt INTEGER NOT NULL,
+          agent_identity TEXT NOT NULL, score INTEGER NOT NULL, result TEXT NOT NULL, created REAL NOT NULL,
+          PRIMARY KEY(task_id,attempt)
+        );
+        CREATE TRIGGER IF NOT EXISTS plan_no_update BEFORE UPDATE ON attempt_plans BEGIN SELECT RAISE(ABORT,'immutable plan'); END;
+        CREATE TRIGGER IF NOT EXISTS plan_no_delete BEFORE DELETE ON attempt_plans BEGIN SELECT RAISE(ABORT,'immutable plan'); END;
+        CREATE TRIGGER IF NOT EXISTS grade_no_update BEFORE UPDATE ON attempt_grades BEGIN SELECT RAISE(ABORT,'immutable grade'); END;
+        CREATE TRIGGER IF NOT EXISTS grade_no_delete BEFORE DELETE ON attempt_grades BEGIN SELECT RAISE(ABORT,'immutable grade'); END;
         CREATE TABLE IF NOT EXISTS reviews (
           task_id INTEGER PRIMARY KEY REFERENCES tasks(id), accepted INTEGER NOT NULL,
           reviewer TEXT NOT NULL, created REAL NOT NULL
@@ -136,13 +159,21 @@ class Orchestrator:
             raise ValueError("Payload too large")
         digest = fingerprint([kind,payload])
         with self.tx():
-            old = self.db.execute("SELECT id,input_hash FROM tasks WHERE idem=?", (idem,)).fetchone()
+            old = self.db.execute("SELECT task_id AS id,input_hash FROM submissions WHERE idem=?", (idem,)).fetchone()
+            if not old:
+                old = self.db.execute("SELECT id,input_hash FROM tasks WHERE idem=?", (idem,)).fetchone()
             if old:
                 if old["input_hash"] != digest:
                     raise ValueError("Idempotency key reused with different input")
                 return old["id"]
+            duplicate = self.db.execute("SELECT id FROM tasks WHERE input_hash=? ORDER BY id LIMIT 1",(digest,)).fetchone()
+            if duplicate:
+                self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,duplicate["id"]))
+                self.event("deduplicated", task=duplicate["id"])
+                return duplicate["id"]
             cur = self.db.execute("INSERT INTO tasks(idem,kind,payload,input_hash,status,created) VALUES (?,?,?,?,?,?)",
                                   (idem,kind,encode(payload),digest,"queued",time.time()))
+            self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,cur.lastrowid))
             self.event("submitted", task=cur.lastrowid, kind=kind)
             return cur.lastrowid
 
@@ -191,6 +222,7 @@ class Orchestrator:
         output=evaluation=None
         status,error="failed","execution_error"
         max_attempts=2
+        plan=None
         try:
             route_key,agent,mode,rule_id = self.route(task)
             contract,handler,evaluator = self.registry.entries[agent]
@@ -198,24 +230,44 @@ class Orchestrator:
             # All managed invocations pass through this boundary.
             payload=json.loads(task["payload"])
             validate(payload,contract.input_schema)
-            output=handler(payload)
-            validate(output,contract.output_schema)
-            evaluation=evaluator(payload,output)
-            if not isinstance(evaluation,dict) or type(evaluation.get("passed")) is not bool:
-                raise ValueError("Invalid evaluation result")
+            identity=f"{self.client}/{agent}"
+            plan={"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,
+                  "input_hash":task["input_hash"],"contract_hash":fingerprint(contract.manifest()),
+                  "policy_version":POLICY_VERSION,"rubric_version":contract.rubric_version,
+                  "steps":list(contract.steps),"effects":list(contract.effects),
+                  "max_seconds":contract.max_seconds,"max_attempts":contract.max_attempts,
+                  "output_schema":contract.output_schema,"success_metric":contract.success_metric}
+            with self.tx():
+                owned=self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",
+                                      (task["id"],task["lease"],time.time())).fetchone()
+                if not owned: raise RuntimeError("Lost lease before execution")
+                self.db.execute("INSERT INTO attempt_plans VALUES (?,?,?,?,?,?)",
+                                (task["id"],task["attempts"],identity,fingerprint(plan),encode(plan),time.time()))
+                self.event("plan_frozen",task=task["id"],attempt=task["attempts"],agent_identity=identity,plan_hash=fingerprint(plan))
+            def record(event):
+                with self.tx():
+                    self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,**event)
+            gate=ExecutionGate(plan,record,{"execute":handler})
+            output=gate.execute("execute",payload)
+            evaluation=grade(contract,plan,gate.actual,payload,output,evaluator)
+            if not gate.complete():
+                evaluation["passed"]=False
+                evaluation["score"]=0
             if time.monotonic()-started > contract.max_seconds:
                 raise TimeoutError("Execution budget exceeded")
-            status="review" if evaluation["passed"] else "failed"
+            status="review" if evaluation["passed"] else ("queued" if task["attempts"] < max_attempts else "failed")
             error=None if evaluation["passed"] else "rubric_failed"
         except Exception as exc:
             # Do not expose raw exception strings or payloads to telemetry.
             error=type(exc).__name__
             output=None
-            evaluation=None
+            evaluation={"passed":False,"score":0,"error":error} if plan else None
             if task["attempts"] < max_attempts:
                 status="queued"
         elapsed=int((time.monotonic()-started)*1000)
         with self.tx():
+            if plan and evaluation is not None:
+                self.db.execute("INSERT INTO attempt_grades VALUES (?,?,?,?,?,?)", (task["id"],task["attempts"],plan["agent_identity"],evaluation["score"],encode(evaluation),time.time()))
             cur=self.db.execute("""UPDATE tasks SET status=?,route_key=?,agent=?,mode=?,rule_id=?,output=?,
                 evaluation=?,elapsed_ms=?,error=?,finished=?,lease=NULL,expires=NULL
                 WHERE id=? AND lease=? AND status='running' AND expires>?""",
@@ -312,6 +364,9 @@ class Orchestrator:
         row=self.db.execute("SELECT value FROM memory WHERE namespace=? AND key=? AND expires>?",
                             (namespace,key,time.time())).fetchone()
         return json.loads(row[0]) if row else None
+
+    def attempt_metrics(self):
+        return [dict(row) for row in self.db.execute("SELECT agent_identity,count(*) AS attempts,round(avg(score),1) AS avg_score,sum(CASE WHEN score=100 THEN 1 ELSE 0 END) AS full_passes FROM attempt_grades GROUP BY agent_identity")]
 
     def metrics(self):
         return [dict(row) for row in self.db.execute("""SELECT agent,mode,status,count(*) AS tasks,
