@@ -1,36 +1,18 @@
 # Agents_365
 Agents that you need 365 days a year
 
-## Agent 01 — Meeting-to-Action
+## v0.4 — personal and business operating system
 
-A local-first LangGraph agent for meeting minutes, action items, evidence-linked decisions and draft follow-up emails. No external write permissions or autonomous sending.
+Six outcome-oriented agents: Life Management, Personal Finance, Learning & Growth, Executive Operations, Business Growth and Business Operations. The prior meeting workflows are consolidated inside Executive Operations. All six managed agents run through process adapters, with pre-hoc plans, independent rubrics, generation-fenced kill switches and owner review.
 
-- [Source and setup](meeting-to-action/README.md)
-- [Example output](meeting-to-action/sample-output.md)
-- [Tests](meeting-to-action/tests/test_agent.py)
+- [Architecture and DIY client setup](orchestrator/README.md)
+- [Edition and agent contracts](orchestrator/domain_contracts.py)
+- [Signal Bus](orchestrator/signal_bus.py)
+- [Golden transactions](orchestrator/evals/golden_domains.py)
+- [Regression tests](orchestrator/tests/test_domains.py)
+- [Public demo](https://agents365.onrender.com) (check deployment version; fictional only)
+- [CI status](https://github.com/prasanthihomescapes-sys/Agents_365/actions)
 
-Status: MVP; deterministic demo available. Full LangGraph runtime and live model verification pending.
+Personal and business domain databases are separate. Source authorization, true workload identities and hostile-code isolation are not yet complete. No autonomous external actions. v0.4 source committed; runtime verification and deployment confirmation pending.
 
-## Workflow architecture
-
-```mermaid
-flowchart TD
-    A[Authorized transcript] --> B[Extract structured items]
-    B --> C[Verify evidence and fields]
-    C -->|Invalid items and retry available| B
-    C -->|Accepted or retry exhausted| D[Draft minutes and email]
-    D --> E[Human review and export]
-```
-
-## Continuous integration
-
-[View automated test runs](https://github.com/prasanthihomescapes-sys/Agents_365/actions/workflows/meeting-to-action.yml). CI installs dependencies, imports LangGraph, runs unit tests and executes the demo graph. A green result must be verified separately.
-
-## Public demonstration deployment
-
-Deploy on [Streamlit Community Cloud](https://share.streamlit.io/) using repository `prasanthihomescapes-sys/Agents_365`, branch `main`, entry point `streamlit_app.py`. No secrets required. The hosted demo accepts no private transcript and does not invoke a model; custom transcript inference is local-only in the full application. Hosting has not yet been activated.
-
-
-## Adaptive Orchestrator — control plane (v0.1)
-
-[Architecture, contracts, queue, evaluation and isolated client deployment](orchestrator/README.md). The initial governed runtime integrates Meeting-to-Action; the existing public demo remains separate. Crystallization is gated by distinct reviewed outcomes, later holdout evidence and owner approval. CI configured; runtime verification pending.
+The [original meeting MVP](meeting-to-action/README.md) is retained for compatibility, not a separate managed agent in v0.4.
