@@ -21,3 +21,6 @@ LiteLLM reported compromised release 1.107.0 on 2026-10-21. Never use that versi
 CI imports the SDK and mocks completion and the provider; no real credentials or paid calls. Verify one real synthetic transaction, actual provider/model metadata, observed charges, independent grade and deployed SHA before asserting live inference. If live fails, explicitly uncheck live and rerun deterministic demo. Private transcript remains local Ollama only. No customer production use yet.
 
 SEC-001 adds mandatory Google OIDC and server-side one-use grant to live broker. Follow [SECURITY.md](SECURITY.md) for private admin and secret file setup. Provider flag alone cannot authorize a live run.
+
+## FIN-001 supersedes the process-local quota
+Persistent ledger mandatory; see [financial policy](FINANCIAL_POLICY.md). Render free disk is not durable; keep live off. No provider charge authorization granted by code alone.

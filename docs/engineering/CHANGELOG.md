@@ -38,3 +38,6 @@ Login gate, guest deterministic mode, verified Google OIDC, super-admin queue, o
 
 ## AUD-001 — 2026-11-28 (audit-only)
 Record static whole-codebase findings and sequenced remediation. Preserve green release heads. Owner authorization recorded; independent approval and actual deployment remain separate gates.
+
+## FIN-001 — 2026-11-28 (unreleased)
+Durable single-host financial reservations, count and conservative monetary caps, reported usage/outcome records, persistent kill switch and admin subject pin requirement; independent reviewer contract. Pending new CI and review, no paid provisioning.

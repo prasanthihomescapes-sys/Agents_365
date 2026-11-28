@@ -1,6 +1,7 @@
 """Optional public synthetic inference. Provider secrets stay in the host process."""
 from contextlib import contextmanager
-from datetime import datetime,timezone
+from dataclasses import dataclass
+from decimal import Decimal,InvalidOperation,ROUND_CEILING
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import hmac
 import json
@@ -11,13 +12,10 @@ from urllib.parse import urlsplit
 import re
 from evals.meeting import GOLDEN_TRANSCRIPT
 from access_policy import POLICY,Denied
+from financial_policy import configured,BudgetDenied,integer
 
 class BrokerUnavailable(RuntimeError): pass
 
-_lock=threading.Lock()
-_day=""
-_count=0
-DAILY_CALLS=8
 MAX_RESPONSE=64000
 MAX_TOKENS=1200
 
@@ -38,15 +36,37 @@ def config():
         return (base,"openai/"+model,key)
     return None
 
-def enabled():return config() is not None
+def route_name(cfg):
+    return "openrouter-free" if cfg[:2]==("https://openrouter.ai/api/v1","openrouter/openrouter/free") else "scoped-proxy"
 
-def reserve():
-    global _day,_count
-    today=datetime.now(timezone.utc).date().isoformat()
-    with _lock:
-        if today!=_day:_day,_count=today,0
-        if _count>=DAILY_CALLS:raise BrokerUnavailable("Process quota exhausted")
-        _count+=1
+def budget_for(cfg):
+    if not os.getenv("AGENTS365_SUPER_ADMIN_SUB","").strip():
+        raise BudgetDenied("Immutable super-admin subject must be pinned")
+    ledger=configured()
+    if not ledger.ready(route_name(cfg)):raise BudgetDenied("Financial policy disabled")
+    return ledger
+
+def enabled():
+    cfg=config()
+    if not cfg:return False
+    try:budget_for(cfg);return True
+    except BudgetDenied:return False
+
+@dataclass(frozen=True)
+class ProviderReply:
+    content: str
+    prompt_tokens: int|None=None
+    completion_tokens: int|None=None
+    reported_microusd: int|None=None
+
+def reported_cost(response):
+    # Provider/SDK-reported value, not independently reconciled invoice data.
+    try:
+        value=getattr(response,"_hidden_params",{}).get("response_cost")
+        if value is None:return None
+        amount=int((Decimal(str(value))*1_000_000).to_integral_value(rounding=ROUND_CEILING))
+        return amount if integer(amount) else None
+    except (InvalidOperation,ValueError,TypeError,OverflowError,AttributeError):return None
 
 def sdk_completion(**kwargs):
     # Load only for opt-in live execution. Do not fetch remote model-cost metadata.
@@ -71,7 +91,11 @@ def provider_request(cfg):
     value=response.choices[0].message.content
     if not isinstance(value,str) or len(value.encode())>MAX_RESPONSE:
         raise BrokerUnavailable("Invalid or oversized response")
-    return value
+    usage=getattr(response,"usage",None)
+    prompt_tokens=getattr(usage,"prompt_tokens",None)
+    completion_tokens=getattr(usage,"completion_tokens",None)
+    return ProviderReply(value,prompt_tokens if integer(prompt_tokens) else None,
+        completion_tokens if integer(completion_tokens) else None,reported_cost(response))
 
 @contextmanager
 def broker(payload,agent):
@@ -82,8 +106,11 @@ def broker(payload,agent):
         raise BrokerUnavailable("Only the exact fictional meeting may use remote inference")
     cfg=config()
     if not cfg:raise BrokerUnavailable("Live inference not configured")
-    try: grant=POLICY.claim()
-    except Denied as exc: raise BrokerUnavailable("Live approval required") from exc
+    try:
+        ledger=budget_for(cfg)
+        grant=POLICY.claim()
+        subject,approver=POLICY.grant_details(grant)
+    except (Denied,BudgetDenied) as exc: raise BrokerUnavailable("Live financial approval required") from exc
     token=secrets.token_urlsafe(32)
     active=threading.Event();active.set()
     lock=threading.Lock()
@@ -108,13 +135,25 @@ def broker(payload,agent):
             with lock:
                 if calls>=2:self.reply(429,{"error":"invocation quota"});return
                 calls+=1
+                attempt=calls
+            reservation=None
+            outcome_written=False
             try:
-                reserve()
-                if not active.is_set() or not POLICY.valid(grant):raise BrokerUnavailable("Closed")
-                value=provider_request(cfg)
-                if not active.is_set() or not POLICY.valid(grant):raise BrokerUnavailable("Closed")
-                self.reply(200,{"content":value})
+                if not active.is_set() or not POLICY.valid(grant) or not config():raise BrokerUnavailable("Closed")
+                reservation=ledger.reserve(grant+":"+str(attempt),grant,subject,approver,route_name(cfg),cfg[1])
+                if not active.is_set() or not POLICY.valid(grant) or not config() or not ledger.ready(route_name(cfg)):
+                    ledger.finish(reservation,"discarded");outcome_written=True
+                    raise BrokerUnavailable("Closed")
+                reply=provider_request(cfg)
+                permitted=active.is_set() and POLICY.valid(grant) and bool(config()) and ledger.ready(route_name(cfg))
+                ledger.finish(reservation,"returned" if permitted else "discarded",reply.prompt_tokens,reply.completion_tokens,reply.reported_microusd)
+                outcome_written=True
+                if not permitted:raise BrokerUnavailable("Closed")
+                self.reply(200,{"content":reply.content})
             except Exception:
+                if reservation and not outcome_written:
+                    try:ledger.finish(reservation,"uncertain")
+                    except BudgetDenied:pass  # Reservation remains consumed even if outcome is unavailable.
                 self.reply(503,{"error":"inference unavailable"})
     srv=ThreadingHTTPServer(("127.0.0.1",0),Handler)
     thread=threading.Thread(target=srv.serve_forever,kwargs={"poll_interval":0.1},daemon=True)
