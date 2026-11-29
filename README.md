@@ -1,6 +1,8 @@
 # Agents_365
 Agents that you need 365 days a year
 
+Originally developed and stewarded by [Prasyn Technologies](https://prasyn.com). See [NOTICE](NOTICE) for provenance and [IP and licensing governance](docs/IP_GOVERNANCE.md). The proposed [prospective proprietary license](LICENSE) is pending adoption. Historical [CC0 1.0 Universal](LICENSES/CC0-1.0.txt) grants remain unchanged. The product can continue to offer a public fictional demo without publishing new proprietary source.
+
 ## v0.4 — personal and business operating system
 
 Six outcome-oriented agents: Life Management, Personal Finance, Learning & Growth, Executive Operations, Business Growth and Business Operations. The prior meeting workflows are consolidated inside Executive Operations. All six managed agents run through process adapters, with pre-hoc plans, independent rubrics, generation-fenced kill switches and owner review.
