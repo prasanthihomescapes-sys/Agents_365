@@ -130,3 +130,33 @@ correct cwd and an outside-checkout writable temp directory resolved both. No te
 was skipped or weakened. Linux full release/real PostgreSQL/exact-SHA CI is pending
 publication and must be recorded before any promotion. Local Windows baseline
 limitations remain CP-015; do not claim a full Windows release pass.
+
+## CP-SEC005-CI — 2026-12-01T09:27:50Z
+Implementation c673a3955df1d31912843a139207d7bb6ea14f27, tree
+1dff8cc35d0fbd84a38945d495f1468d29cb0f91, published as draft PR #15 on PR #6.
+Published tree exactly matched the local staged tree. Full Linux Python 3.11 CI:
+
+- Push release 46616367862 / job 142534406810: success, exact implementation SHA,
+  clean worktree, finished 09:27:19Z.
+- PR release 46616389629 / job 142534480878: success, tested synthetic merge
+  f07a139b97d4bc034c57820f598a94bde9947e66, clean worktree, finished 09:27:48Z.
+- Meeting push 46616368007 and PR 46616390038: both success.
+- Each release: 83 orchestrator + 10 meeting + 7 disposable PostgreSQL tests = 100,
+  no skips. Preflight, dependency check, CLI six-agent lifecycle and interactive
+  guest/cache/overload/disabled-agent/tester login/logout/no-live/malformed-config
+  smoke all passed.
+- Push artifact 15471815134, digest
+  sha256:a3b74c83b22478fe011cc062a94c12f9cbdc4d0b537eace5d25516b4ee5ee17a;
+  PR artifact 15470088002, digest
+  sha256:4ce179fc036af8477da207d0e4fba66e7ea4ec39176c151a22ba80950f3c3f27.
+- Upstream Node punycode and Streamlit bare-context warnings remain visible;
+  no warning suppression or full-Windows-pass claim. Local Git network fetch
+  failed (getaddrinfo thread); GitHub connector publication and tree equality
+  supplied exact source evidence instead.
+
+Private tester files and Neon owner-run instructions were generated outside Git.
+No hosted database, migration, deployed tester login, live activation or merge is
+claimed. F-17/F-18, independent approval, later PR integration and hosted checks
+remain gates. This checkpoint-only commit needs fresh CI; final head and PR merge
+SHA evidence belongs in PR #15's body and the local verification JSON to avoid
+an endless evidence-commit cycle.
