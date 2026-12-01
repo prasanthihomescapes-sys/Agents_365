@@ -11,6 +11,7 @@ from domain_contracts import EDITIONS
 from evals.golden_domains import CASES
 from inference_broker import enabled as live_enabled
 from resource_policy import Admission, FixtureCache
+from tester_auth import TESTERS
 from signal_bus import Client
 
 # Snapshot fixed inputs and controls as immutable values for this code deployment.
@@ -65,14 +66,20 @@ class DemoService:
         self.admission = admission or Admission()
         self.cache = cache or FixtureCache()
 
-    def run(self, edition, disabled, *, session, principal=None, live=False, request_id=None):
+    def run(self, edition, disabled, *, session, principal=None, live=False, request_id=None,
+            tester_token=None):
         if (not isinstance(edition, str) or edition not in _EDITIONS or
                 type(live) is not bool or not isinstance(disabled, (list, tuple)) or
                 len(disabled) > len(_EDITIONS[edition]) or
                 any(not isinstance(n, str) or n not in _EDITIONS[edition] for n in disabled)):
             raise ValueError("Unknown demo controls")
         disabled = tuple(sorted(set(disabled)))
-        subject = principal.subject if authenticated(principal) else None
+        subject = "oidc:" + hashlib.sha256(principal.subject.encode()).hexdigest() if authenticated(principal) else None
+        if tester_token is not None:
+            tester = TESTERS.identity(tester_token, session)
+            if tester is None or live:
+                raise Denied("Tester session cannot authorize this run")
+            subject = "tester:" + tester
         if live and (subject is None or not live_enabled() or
                      "executive-operations" not in _EDITIONS[edition] or
                      "executive-operations" in disabled):

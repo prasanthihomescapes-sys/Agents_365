@@ -30,7 +30,7 @@ def preflight():
         if path.suffix==".py":
             compile(path.read_bytes(),str(path),"exec")
         # These artifact classes must never be versioned.
-        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name not in {".env","secrets.toml","agents365-auth.toml"} and not (path.name.startswith(".env.") and path.name!=".env.example"),
+        require(path.suffix.lower() not in {".db",".sqlite",".sqlite3",".pem",".key",".p12",".pfx"} and path.name not in {".env","secrets.toml","agents365-auth.toml","agents365-testers.env","agents365-tester-access.txt"} and not (path.name.startswith(".env.") and path.name!=".env.example"),
                 "Forbidden tracked artifact: "+rel)
     run([PY,"-m","pip","check"])
 
@@ -99,6 +99,41 @@ def dashboard():
     changed={m.label:m.value for m in a.metric}
     require(str(changed.get("Blocked adapters"))=="1","Cache ignored disabled adapter")
     require(str(changed.get("Evaluated drafts"))=="5","Disabled adapter affected another result")
+    from tester_auth import TesterAuth, code_hash
+    import secrets
+    code=secrets.token_urlsafe(32)
+    raw=json.dumps({"tester01":code_hash("tester01",code)})
+    auth=TesterAuth(lambda:raw)
+    with patch("tester_auth.TESTERS",auth), patch("demo_service.TESTERS",auth), \
+            patch("inference_broker.enabled",return_value=True):
+        t=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
+        require(not t.exception,"Tester login rendering failed")
+        require(not any(b.key=="guest_login" for b in t.button),"Configured tester login allows anonymous entry")
+        t.text_input(key="tester_name").set_value("tester01")
+        t.text_input(key="tester_code").set_value("wrong")
+        next(b for b in t.button if b.label=="Sign in as tester").click().run()
+        require(bool(t.error) and not any(b.key=="run_fixture" for b in t.button),"Wrong code admitted")
+        t.text_input(key="tester_name").set_value("tester01")
+        t.text_input(key="tester_code").set_value(code)
+        next(b for b in t.button if b.label=="Sign in as tester").click().run()
+        require(not t.exception,"Tester login failed")
+        require(any("Tester: tester01" in c.value for c in t.caption),"Tester identity missing")
+        require(not any(b.key in ("run_live","request_live") for b in t.button),"Tester has live access")
+        require(not any("Super-admin" in e.label for e in t.expander),"Tester has admin access")
+        token=t.session_state["tester_token"]
+        browser=t.session_state["access_session"]
+        t.button(key="run_fixture").click().run()
+        require(not t.exception,"Tester fixture interaction failed")
+        require(str({m.label:m.value for m in t.metric}.get("Evaluated drafts"))=="6","Tester fixture run failed")
+        t.button(key="tester_logout").click().run()
+        require(not t.exception,"Tester logout failed")
+        require(auth.identity(token,browser) is None,"Logout retained tester session")
+        require(not any(b.key=="run_fixture" for b in t.button),"Logout retained dashboard access")
+    invalid=TesterAuth(lambda:"malformed")
+    with patch("tester_auth.TESTERS",invalid):
+        t=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
+        require(not t.exception,"Malformed tester configuration crashed UI")
+        require(not any(b.key in ("guest_login","run_fixture") for b in t.button),"Malformed config reopened guest entry")
     print("Public dashboard smoke passed",flush=True)
 
 def main():

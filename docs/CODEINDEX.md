@@ -216,3 +216,11 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `orchestrator/tests/test_demo_service.py`: fixed fixture/control isolation, fresh copies, failure exclusion, live/replay denial and overload preserving grants.
 - `docs/RESOURCE_PROTECTION.md`: limits, semantics, verification, residual risks and rollback.
 - `orchestrator/dashboard.py` uses the service and labels overload/cache outcomes; `scripts/release_check.py` adds interactive cache/overload/control smoke.
+
+## SEC-005 additions and blast radius
+- `orchestrator/tester_auth.py`: standard-library hash configuration, bounded login admission, opaque browser-bound expiring sessions; independent of OIDC/live authorization.
+- `scripts/create_tester_pack.py`: operator-only random code generator; writes private files outside repository, no overwrite or credential stdout.
+- `orchestrator/tests/test_tester_auth.py`: credential/session/rate/concurrency/capacity/authority and pack-generation regressions.
+- `docs/TESTER_ACCOUNTS.md`: account setup, exact limits, rotation, reviewer F-17/F-18, integration and release gates.
+- `orchestrator/dashboard.py` consumes tester service for login/logout; `orchestrator/demo_service.py` revalidates sessions and accounts per-tester resource use; `orchestrator/resource_policy.py` comment clarifies caller-owned rate keys.
+- `scripts/release_check.py` rejects tracked private packs and checks tester UI with live availability mocked on; `.gitignore` excludes generated packs. No dependency, financial schema or live Principal changes.

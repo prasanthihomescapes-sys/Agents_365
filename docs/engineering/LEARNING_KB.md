@@ -56,3 +56,13 @@ Windows support separately. PR workflow metadata identifies the head but default
 checkout tests a synthetic merge commit. Inspect the evidence `commit` and record
 the push-run head and PR merge separately. A dirty working tree is now explicit in
 release evidence to prevent a local baseline SHA being mistaken for tested source.
+
+## SEC-005 — 2026-12-01
+Demo access codes are not verified identities. Keep their session type outside
+live Principal/admin policy and revalidate on every run. Hashing is appropriate
+here only for generated high-entropy codes, not memorable passwords. Configuration
+errors must not silently reopen anonymous access. Temporary test files must use a
+writable directory outside the Git checkout so the generator's no-secrets-in-Git
+guard remains exercised, not disabled. On resuming parallel work, inspect newer
+PRs before assigning change IDs or offering hosted migrations: SEC-004A/B already
+owns the database policy; SEC-005 must not initialize an obsolete ledger.
