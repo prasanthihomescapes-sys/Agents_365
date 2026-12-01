@@ -171,3 +171,17 @@ Public provider OpenAPI fetch unavailable from local DNS/web tools; actual hoste
 signup/delivery/verification/login/revocation/TLS are not claimed by mocked tests.
 Isolated Neon Free review branch, OTP required, revoke-on-reset, signup closed;
 no main schema/Render/credential/account/email mutations. Exact CI recorded after push.
+
+### AUTH-001 first CI and baseline recheck
+Owner explicitly requested checking the previous successful run before another CI.
+Reverified unchanged PR #15 head cef890e188e8bc39112c26bbe21b01d22315af31:
+push release 46617205691 and PR release 46617215140 passed 100 tests (7 PostgreSQL,
+10 meeting, 83 orchestrator), all five stages and clean checkout. PR tested merge
+2da1bb3dbf06180131cc0c9ec6cb57a0cb979923; meeting runs 46617207178/46617215234 green.
+AUTH-001 a63a88ff4c2e32d9897d421a4eec059c3676a49e failed push 46626467838 and PR
+46626477792 (merge 9663b5288cb7bf7df25db7cdc976d143667a81c0) in new dashboard smoke,
+after unit/PG/CLI checks passed. Pin rotation removed results/grades while retaining
+edition, so reauthentication skipped initialization and raised KeyError. Fix makes
+initialization depend on all required state keys, not edition alone; original failing
+pin-change/relogin flow retained and explicitly asserts empty results/grades.
+No test weakened, baseline head changed or failed run called successful.

@@ -184,6 +184,7 @@ def neon_dashboard():
         require(not any(b.key=="run_fixture" for b in a.button),"Pin change retained old session")
         signin(a)
         require(not a.exception and any(c.value=="Role: Super admin" for c in a.caption),"Pinned admin login failed")
+        require(a.session_state["results"]=={} and a.session_state["grades"]=={},"Reauthentication retained prior results")
         require(not any(b.key in ("run_live","request_live","refresh_admin") for b in a.button),"Email admin gained live or browser approval authority")
         token=a.session_state["neon_token"]
         browser=a.session_state["access_session"]

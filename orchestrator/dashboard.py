@@ -123,7 +123,8 @@ if administrator(principal):
 st.info("Public sandbox: fictional fixtures only. Default runs use deterministic transport. Optional guarded live inference is explicitly labelled. No account access or external actions.")
 st.caption("Executive workflow: LangChain prompt → transport → JSON parser | LangGraph extract → verify → retry or draft | independent rubric and owner review.")
 edition=st.selectbox("Edition",list(EDITIONS),index=3)
-if st.session_state.get("edition")!=edition:
+if (st.session_state.get("edition")!=edition or
+        any(key not in st.session_state for key in ("disabled","results","grades"))):
     st.session_state["edition"]=edition
     st.session_state["disabled"]=[]
     st.session_state["results"]={}

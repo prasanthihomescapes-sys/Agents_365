@@ -75,3 +75,9 @@ activate old approval controls. Local UI test startup can block in Windows socke
 before application code: use a bounded traceback diagnostic and authoritative Linux CI,
 without dropping UI coverage. API mocks prove the client contract, not real email
 ownership, provider-version behavior or deployed TLS. Record these gates separately.
+
+AUTH-001 CI caught a UI lifecycle regression after pin changes: clearing results
+without clearing edition invalidates an initialization guard based only on edition.
+Initialize whenever any required state key is absent; retain the reauthentication
+regression. Check prior successful exact-head evidence before retrying a failed
+candidate, distinguishing new failure from baseline/environment limitations.
