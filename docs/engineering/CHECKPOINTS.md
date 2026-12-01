@@ -160,3 +160,14 @@ claimed. F-17/F-18, independent approval, later PR integration and hosted checks
 remain gates. This checkpoint-only commit needs fresh CI; final head and PR merge
 SHA evidence belongs in PR #15's body and the local verification JSON to avoid
 an endless evidence-commit cycle.
+
+## AUTH-001 implementation checkpoint — 2026-12-01
+Baseline cef890e188e8bc39112c26bbe21b01d22315af31 (PR #15), preserved. Candidate
+feature/neon-email-admin adds Google-free email identity, not live authority.
+20 local negative/contract tests passed on Python 3.12. Local AppTest could not start:
+Windows asyncio socketpair blocked before app execution; a 25-second diagnostic
+watchdog confirmed that stack. Do not weaken UI checks; full Linux CI remains required.
+Public provider OpenAPI fetch unavailable from local DNS/web tools; actual hosted
+signup/delivery/verification/login/revocation/TLS are not claimed by mocked tests.
+Isolated Neon Free review branch, OTP required, revoke-on-reset, signup closed;
+no main schema/Render/credential/account/email mutations. Exact CI recorded after push.

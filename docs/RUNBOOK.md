@@ -34,3 +34,12 @@ approver roles separate from owner, direct verified TLS, and actual backup/resto
 validation. Existing PR #8/#10 migrations are separate unmerged candidates; never
 run the old hosted bootstrap blindly. Keep all live/confirmation flags zero and
 ledger disabled until exact reviewed integration and all operational gates pass.
+
+## AUTH-001 email administrator setup
+Use [Neon login](NEON_AUTH.md) for exact variables, supervised enrollment, email
+verification and operator user-ID pinning. The owner-designated email is already
+in the local environment pack; do not substitute that email for a verified subject.
+Keep signup closed outside setup, no passwords/codes in chat or Git, and all live flags
+zero. Full reload/restart needs a new sign-in. On provider outage local access ends;
+check public status and settings without dumping cookies or response bodies.
+No Render change or database migration follows automatically from login preparation.

@@ -66,3 +66,12 @@ writable directory outside the Git checkout so the generator's no-secrets-in-Git
 guard remains exercised, not disabled. On resuming parallel work, inspect newer
 PRs before assigning change IDs or offering hosted migrations: SEC-004A/B already
 owns the database policy; SEC-005 must not initialize an obsolete ledger.
+
+## KB-AUTH-001 — 2026-12-01
+A known admin email identifies the designated person, not a verified login session.
+Provider role claims and a matching email cannot replace immutable user-ID pinning.
+Keep staged identity outside financial authority; a new login must not accidentally
+activate old approval controls. Local UI test startup can block in Windows socketpair
+before application code: use a bounded traceback diagnostic and authoritative Linux CI,
+without dropping UI coverage. API mocks prove the client contract, not real email
+ownership, provider-version behavior or deployed TLS. Record these gates separately.

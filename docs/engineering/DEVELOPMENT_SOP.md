@@ -1,5 +1,32 @@
 # Development and release standard
 
+## AUTH-001 — declared 2026-12-01 before implementation
+Owner authorizes Google-free Neon email/password login with email verification;
+designated administrator email is configured privately. Baseline
+PR #15 cef890e188e8bc39112c26bbe21b01d22315af31, exact CI green (100 tests).
+Use feature/neon-email-admin; preserve all earlier PR heads. Scope: bounded host-side
+Neon REST client and verified sessions, email signup/verification/login/logout UI,
+explicit administrator user-ID pin plus verified email, demo admission, negative and
+interactive tests, setup instructions and engineering records. Allowed files:
+orchestrator/neon_auth.py, orchestrator/neon_login.py, orchestrator/dashboard.py,
+orchestrator/demo_service.py, orchestrator/tests/test_neon_auth.py,
+scripts/release_check.py, docs/{NEON_AUTH,HLD,CODEINDEX,SECURITY,RUNBOOK}.md,
+docs/engineering/{DEVELOPMENT_SOP,DECISIONS,CHANGELOG,CHECKPOINTS,LEARNING_KB}.md.
+Use an isolated Free Neon branch to inspect the real API contract; no main schema,
+existing credential changes, actual account registration or emails sent by the agent.
+The account holder enters a password and email code privately after reviewed release.
+New Neon identities remain separate from the existing live Principal until separately
+reviewed integration with PR #10; neither Neon nor tester tokens authorize inference
+or browser financial approvals. Auth provider administrator roles do not grant app
+administrator authority. No Google project, paid resources, merge or deployment.
+Risks: credential handling, forged claims, signup abuse, token replay, revocation,
+endpoint substitution and unavailable provider. Require HTTPS fixed Neon endpoint,
+bounded requests/responses/concurrency/rates/state, revalidation, fail-closed errors,
+no credential logs or persisted plaintext, exact full CI with disposable PostgreSQL.
+No auto-pinning the first matching email; operator verifies immutable account ID.
+Rollback: leave draft unmerged; disable Neon configuration after reviewed rollout,
+retain database/auth history and preserve accounting; never reset the ledger.
+
 ## Definition of ready
 Declare change ID, scope, baseline commit, risk, acceptance tests, permitted files, rollback and owner decision. Record assumptions. Work only on isolated branch; no unrelated repository writes.
 
