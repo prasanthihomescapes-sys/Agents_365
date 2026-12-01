@@ -12,6 +12,7 @@ from evals.golden_domains import CASES
 from inference_broker import enabled as live_enabled
 from resource_policy import Admission, FixtureCache
 from tester_auth import TESTERS
+from neon_auth import NEON
 from signal_bus import Client
 
 # Snapshot fixed inputs and controls as immutable values for this code deployment.
@@ -67,7 +68,7 @@ class DemoService:
         self.cache = cache or FixtureCache()
 
     def run(self, edition, disabled, *, session, principal=None, live=False, request_id=None,
-            tester_token=None):
+            tester_token=None, neon_token=None):
         if (not isinstance(edition, str) or edition not in _EDITIONS or
                 type(live) is not bool or not isinstance(disabled, (list, tuple)) or
                 len(disabled) > len(_EDITIONS[edition]) or
@@ -80,6 +81,11 @@ class DemoService:
             if tester is None or live:
                 raise Denied("Tester session cannot authorize this run")
             subject = "tester:" + tester
+        if neon_token is not None:
+            identity = NEON.identity(neon_token, session)
+            if identity is None or live or tester_token is not None:
+                raise Denied("Email session cannot authorize this run")
+            subject = identity.subject
         if live and (subject is None or not live_enabled() or
                      "executive-operations" not in _EDITIONS[edition] or
                      "executive-operations" in disabled):

@@ -134,7 +134,67 @@ def dashboard():
         t=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
         require(not t.exception,"Malformed tester configuration crashed UI")
         require(not any(b.key in ("guest_login","run_fixture") for b in t.button),"Malformed config reopened guest entry")
+    neon_dashboard()
     print("Public dashboard smoke passed",flush=True)
+
+def neon_dashboard():
+    from streamlit.testing.v1 import AppTest
+    from unittest.mock import patch
+    from dataclasses import replace
+    from neon_auth import Config, NeonAuth, URL_ENV
+    cfg=Config("https://ep-fixture.neonauth.c-5.ap-southeast-1.aws.neon.tech/agents365/auth",
+               "https://agents365.example.test","owner@example.test",enrollment=True)
+    payload={"user":{"id":"fixture-owner","email":cfg.email,"emailVerified":False},
+             "session":{"id":"fixture-session","userId":"fixture-owner",
+                        "expiresAt":datetime.fromtimestamp(datetime.now(timezone.utc).timestamp()+3600,timezone.utc).isoformat()}}
+    calls=[]
+    def provider(config,path,body=None,cookie=None):
+        calls.append(path)
+        if path=="/sign-in/email":return {},"fictional.signed-cookie"
+        if path.startswith("/get-session"):return payload,None
+        if path=="/email-otp/verify-email":payload["user"]["emailVerified"]=True
+        return {"status":True},None
+    auth=NeonAuth(lambda:cfg,provider)
+    def press(app,label):next(b for b in app.button if b.label==label).click().run()
+    def signin(app):
+        app.text_input(key="neon_email").set_value(cfg.email)
+        app.text_input(key="neon_password").set_value("fictional-password-only")
+        press(app,"Sign in with email")
+    with patch.dict(os.environ,{URL_ENV:cfg.url}), patch("neon_auth.NEON",auth), \
+            patch("neon_login.NEON",auth), patch("demo_service.NEON",auth), \
+            patch("inference_broker.enabled",return_value=True):
+        a=AppTest.from_file(str(ROOT/"streamlit_app.py"),default_timeout=90).run()
+        require(not a.exception,"Email login rendering failed")
+        require(not any(b.key in ("guest_login","google_login","run_fixture") for b in a.button),"Email gate bypass")
+        signin(a)
+        require(bool(a.error) and not any(b.key=="run_fixture" for b in a.button),"Unverified email admitted")
+        a.text_input(key="enroll_email").set_value(cfg.email)
+        a.text_input(key="enroll_password").set_value("fictional-password-only")
+        press(a,"Create account and send code")
+        require("/sign-up/email" in calls and not a.exception,"Enrollment interaction failed")
+        a.text_input(key="verify_email").set_value(cfg.email)
+        a.text_input(key="verify_code").set_value("123456")
+        press(a,"Verify email")
+        require(not a.exception and "/email-otp/verify-email" in calls,"Verification interaction failed")
+        signin(a)
+        require(not a.exception,"Verified email login failed")
+        require(any("setup pending" in c.value for c in a.caption),"Unpinned email promoted to administrator")
+        cfg=replace(cfg,admin_id="fixture-owner",enrollment=False)
+        a.run()
+        require(not any(b.key=="run_fixture" for b in a.button),"Pin change retained old session")
+        signin(a)
+        require(not a.exception and any(c.value=="Role: Super admin" for c in a.caption),"Pinned admin login failed")
+        require(a.session_state["results"]=={} and a.session_state["grades"]=={},"Reauthentication retained prior results")
+        require(not any(b.key in ("run_live","request_live","refresh_admin") for b in a.button),"Email admin gained live or browser approval authority")
+        token=a.session_state["neon_token"]
+        browser=a.session_state["access_session"]
+        a.button(key="run_fixture").click().run()
+        require(not a.exception,"Email fixture execution failed")
+        require(str({m.label:m.value for m in a.metric}.get("Evaluated drafts"))=="6","Email fixture run failed")
+        a.button(key="neon_logout").click().run()
+        require(not a.exception and auth.identity(token,browser) is None,"Email logout retained authority")
+        require(not any(b.key=="run_fixture" for b in a.button),"Email logout retained dashboard access")
+        require(a.text_input(key="neon_password").value=="","Password survived logout")
 
 def main():
     stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),

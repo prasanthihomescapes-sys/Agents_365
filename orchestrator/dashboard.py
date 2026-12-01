@@ -8,6 +8,8 @@ from access_policy import POLICY,Denied,verified_principal,administrator
 from demo_service import DEMO
 from resource_policy import ResourceBusy
 from tester_auth import TESTERS, TesterDenied
+from neon_auth import NEON
+from neon_login import login_form
 
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
@@ -16,12 +18,22 @@ try:
     oidc_configured="auth" in st.secrets
 except (FileNotFoundError,KeyError):
     oidc_configured=False
+neon_configured=NEON.configured()
+if neon_configured:
+    oidc_configured=False
 principal=None
 if oidc_configured and st.user.is_logged_in:
     principal=verified_principal(st.user.to_dict(),True)
 if "access_session" not in st.session_state:
     st.session_state["access_session"]=uuid4().hex
 session=st.session_state["access_session"]
+neon_token=st.session_state.get("neon_token")
+neon_identity=NEON.identity(neon_token,session)
+if neon_token and not neon_identity:
+    for key in ("neon_token","guest_entered","results","grades","live_request"):
+        st.session_state.pop(key,None)
+    neon_token=None
+    st.info("Your email session ended. Sign in again.")
 tester_token=st.session_state.get("tester_token")
 tester=TESTERS.identity(tester_token,session)
 tester_configured=TESTERS.configured()
@@ -30,9 +42,11 @@ if tester_token and not tester:
         st.session_state.pop(key,None)
     tester_token=None
     st.info("Your tester session ended. Sign in again.")
-if not principal and not tester and (tester_configured or not st.session_state.get("guest_entered")):
+if not principal and not tester and not neon_identity and (neon_configured or tester_configured or not st.session_state.get("guest_entered")):
     st.subheader("Welcome to Agents_365")
     st.write("Try six agents using fictional data. Live inference requires verified sign-in and explicit super-admin approval.")
+    if neon_configured:
+        login_form(session)
     if oidc_configured:
         if st.user.is_logged_in:
             st.warning("Identity expired or could not be verified. Sign out and sign in again.")
@@ -51,7 +65,7 @@ if not principal and not tester and (tester_configured or not st.session_state.g
                 st.rerun()
             except (TesterDenied,ResourceBusy):
                 st.error("Sign-in unavailable or details not accepted. Check your access code or try again in five minutes.")
-    else:
+    elif not neon_configured:
         if st.button("Continue as test user",key="guest_login",type="primary"):
             st.session_state["guest_entered"]=True
             st.rerun()
@@ -62,6 +76,17 @@ if principal:
         POLICY.logout(principal,session)
         st.session_state.clear()
         st.logout()
+elif neon_identity:
+    is_neon_admin=NEON.administrator(neon_identity)
+    st.caption("Role: Super admin" if is_neon_admin else "Role: Verified account — administrator setup pending")
+    if is_neon_admin:
+        st.info("Financial approvals are handled separately on your trusted PC. Email sign-in currently provides fictional demo access only.")
+    else:
+        st.info("Your email is verified. The owner must confirm your account before administrator access is assigned.")
+    if st.button("Sign out",key="neon_logout"):
+        NEON.logout(neon_token,session)
+        st.session_state.clear()
+        st.rerun()
 elif tester:
     st.caption("Tester: "+tester+" · Fictional demo only")
     if st.button("Sign out",key="tester_logout"):
@@ -98,7 +123,8 @@ if administrator(principal):
 st.info("Public sandbox: fictional fixtures only. Default runs use deterministic transport. Optional guarded live inference is explicitly labelled. No account access or external actions.")
 st.caption("Executive workflow: LangChain prompt → transport → JSON parser | LangGraph extract → verify → retry or draft | independent rubric and owner review.")
 edition=st.selectbox("Edition",list(EDITIONS),index=3)
-if st.session_state.get("edition")!=edition:
+if (st.session_state.get("edition")!=edition or
+        any(key not in st.session_state for key in ("disabled","results","grades"))):
     st.session_state["edition"]=edition
     st.session_state["disabled"]=[]
     st.session_state["results"]={}
@@ -134,7 +160,7 @@ if deterministic or live:
     try:
         with st.spinner("Preparing fictional drafts and independent grades…"):
             outcome=DEMO.run(edition,disabled,session=session,principal=principal,
-                             live=live,request_id=rid,tester_token=tester_token)
+                             live=live,request_id=rid,tester_token=tester_token,neon_token=neon_token)
         st.session_state["results"]=outcome["results"]
         st.session_state["grades"]=outcome["grades"]
         st.session_state["fixture_cached"]=outcome["cached"]

@@ -60,3 +60,15 @@ See [tester accounts](TESTER_ACCOUNTS.md). F-17 (anonymous session reset/shared
 budget starvation) and F-18 (per-process counters/cache) remain open for production;
 single-process fictional demo only. Hash-only configuration is still private and
 must not be bundled into public artifacts. Independent review remains required.
+
+## AUTH-001 email identity boundary
+Email/password and verification-code login uses managed Neon sessions, independently
+revalidated on each rerun/execution. Only exact verified email + issuer + operator-pinned
+user ID classifies the administrator. EmailIdentity remains outside live Principal,
+so no email token can request/approve inference, including accidental live flags.
+No provider role or first matching signup is trusted. See [contract](NEON_AUTH.md).
+Passwords/codes are never logged or stored; signed provider cookies are host-memory
+secrets. Endpoint/response/concurrency/rate/registry bounds fail closed. Provider
+revocation/outage invalidates local access; logout is local-first and remote best effort.
+Process-local/shared-quota limitations, provider direct-endpoint abuse and missing MFA
+remain explicit. No real email ownership or end-to-end provider verification claimed.

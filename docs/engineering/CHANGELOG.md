@@ -65,3 +65,10 @@ authorization remains separate. Twelve new adversarial/unit tests plus login UI
 release smoke. Preserves PR #1–#14 heads; no merge or deployment. Records F-17/F-18
 as open production issues; Neon Free instructions prepared for the owner, no hosted
 migration. Full exact-candidate CI and independent review required.
+
+## AUTH-001 — 2026-12-01
+Added candidate email/password, code verification and explicit admin account pinning;
+bounded remote requests and host sessions, fresh provider checks, logout and outage
+revocation. Added negative and interactive coverage, setup/HLD/security/index records.
+Stacked on unchanged PR #15; no old head, ledger, Render, credential or live activation
+change. Isolated Free Auth branch prepared with signup closed; no account or email sent.

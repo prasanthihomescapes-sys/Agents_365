@@ -92,3 +92,11 @@ Principal, administrator, approval or broker authority. Session/config bounds an
 rotation are specified in [tester accounts](TESTER_ACCOUNTS.md). No persistent
 authentication database or new dependency. Hosted ledger setup remains a separate
 reviewed migration; later PR #8/#10/#13 integration is not implied by this branch.
+
+## AUTH-001: verified email identity, separate execution authority
+Password/OTP form -> bounded HTTPS Neon client -> provider session verification ->
+browser-bound opaque host token -> revalidation at rerun/execution -> per-account
+fictional fixture admission. Exact issuer/user-ID/verified-email pin classifies the
+administrator, without a live Principal or browser financial approval capability.
+Provider cookies remain host-private and never enter the fixture cache. See
+[Neon login](NEON_AUTH.md) for operating limits and external verification gates.

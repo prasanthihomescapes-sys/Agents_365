@@ -224,3 +224,16 @@ SDK dependency is pinned in orchestrator/requirements.txt. Shared dependency and
 - `docs/TESTER_ACCOUNTS.md`: account setup, exact limits, rotation, reviewer F-17/F-18, integration and release gates.
 - `orchestrator/dashboard.py` consumes tester service for login/logout; `orchestrator/demo_service.py` revalidates sessions and accounts per-tester resource use; `orchestrator/resource_policy.py` comment clarifies caller-owned rate keys.
 - `scripts/release_check.py` rejects tracked private packs and checks tester UI with live availability mocked on; `.gitignore` excludes generated packs. No dependency, financial schema or live Principal changes.
+
+## AUTH-001 additions and blast radius
+- `orchestrator/neon_auth.py`: bounded HTTPS client, strict verified identity, explicit
+  administrator pin, enrollment limits and browser-bound revocable session registry.
+- `orchestrator/neon_login.py`: private password/OTP forms and safe status messages.
+- `orchestrator/tests/test_neon_auth.py`: claim spoofing, pin changes, replay, expiry,
+  logout races, outage, bounded storage/concurrency/mail and live-authority denial.
+- Dashboard and demo service revalidate email sessions before deterministic work;
+  new identities cannot enter the existing live/approval policy.
+- `scripts/release_check.py`: synthetic enrollment/verification/pinning/login/logout
+  and six-fixture UI checks. `docs/NEON_AUTH.md`: private setup and provider evidence.
+No dependency or ledger schema change. Host compromise can expose in-memory cookies;
+PR #10/#13 integration and actual provider tests remain separate review gates.
