@@ -22,3 +22,15 @@ see [resource protection](RESOURCE_PROTECTION.md). No cache stores live results.
 Do not expose CLI/legacy apps as alternate public routes. Network-level flood,
 memory exhaustion outside admitted work or multiple processes need separate
 edge/OS/shared admission controls. Changing limits requires reviewed code and CI.
+
+## Tester access and owner-run Neon preparation
+Follow [tester setup](TESTER_ACCOUNTS.md). Prepare codes privately, review/integrate
+the candidate, save Render values without deploying, then follow approved release
+gates. Login errors can also indicate rate/capacity/config issues; do not log codes.
+Replacing hashes revokes sessions; deleting the variable reopens public guest mode.
+Neon Free was selected; owner requested setup instructions to run themselves.
+Use a dedicated Agents_365 project, no paid upgrade, ordinary SQL runtime and
+approver roles separate from owner, direct verified TLS, and actual backup/restore
+validation. Existing PR #8/#10 migrations are separate unmerged candidates; never
+run the old hosted bootstrap blindly. Keep all live/confirmation flags zero and
+ledger disabled until exact reviewed integration and all operational gates pass.

@@ -7,6 +7,7 @@ from inference_broker import enabled as live_enabled
 from access_policy import POLICY,Denied,verified_principal,administrator
 from demo_service import DEMO
 from resource_policy import ResourceBusy
+from tester_auth import TESTERS, TesterDenied
 
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
@@ -21,7 +22,15 @@ if oidc_configured and st.user.is_logged_in:
 if "access_session" not in st.session_state:
     st.session_state["access_session"]=uuid4().hex
 session=st.session_state["access_session"]
-if not principal and not st.session_state.get("guest_entered"):
+tester_token=st.session_state.get("tester_token")
+tester=TESTERS.identity(tester_token,session)
+tester_configured=TESTERS.configured()
+if tester_token and not tester:
+    for key in ("tester_token","guest_entered","results","grades"):
+        st.session_state.pop(key,None)
+    tester_token=None
+    st.info("Your tester session ended. Sign in again.")
+if not principal and not tester and (tester_configured or not st.session_state.get("guest_entered")):
     st.subheader("Welcome to Agents_365")
     st.write("Try six agents using fictional data. Live inference requires verified sign-in and explicit super-admin approval.")
     if oidc_configured:
@@ -30,11 +39,22 @@ if not principal and not st.session_state.get("guest_entered"):
             st.button("Sign out",on_click=st.logout,key="expired_logout")
         else:
             st.button("Sign in with Google",on_click=st.login,key="google_login")
+    if tester_configured:
+        st.caption("Use your tester username and access code. Tester accounts use fictional data only.")
+        with st.form("tester_login",clear_on_submit=True):
+            tester_name=st.text_input("Tester username",max_chars=32,key="tester_name")
+            tester_code=st.text_input("Access code",type="password",max_chars=256,key="tester_code")
+            submitted=st.form_submit_button("Sign in as tester")
+        if submitted:
+            try:
+                st.session_state["tester_token"]=TESTERS.login(tester_name,tester_code,session)
+                st.rerun()
+            except (TesterDenied,ResourceBusy):
+                st.error("Sign-in unavailable or details not accepted. Check your access code or try again in five minutes.")
     else:
-        st.caption("Google sign-in is not configured. Test mode is available.")
-    if st.button("Continue as test user",key="guest_login",type="primary"):
-        st.session_state["guest_entered"]=True
-        st.rerun()
+        if st.button("Continue as test user",key="guest_login",type="primary"):
+            st.session_state["guest_entered"]=True
+            st.rerun()
     st.stop()
 if principal:
     st.caption("Role: Super admin" if administrator(principal) else "Role: Signed-in test user")
@@ -42,6 +62,12 @@ if principal:
         POLICY.logout(principal,session)
         st.session_state.clear()
         st.logout()
+elif tester:
+    st.caption("Tester: "+tester+" · Fictional demo only")
+    if st.button("Sign out",key="tester_logout"):
+        TESTERS.logout(tester_token,session)
+        st.session_state.clear()
+        st.rerun()
 else:
     st.caption("Role: Test user — deterministic mode only")
     if st.button("Return to login",key="guest_logout"):
@@ -108,7 +134,7 @@ if deterministic or live:
     try:
         with st.spinner("Preparing fictional drafts and independent grades…"):
             outcome=DEMO.run(edition,disabled,session=session,principal=principal,
-                             live=live,request_id=rid)
+                             live=live,request_id=rid,tester_token=tester_token)
         st.session_state["results"]=outcome["results"]
         st.session_state["grades"]=outcome["grades"]
         st.session_state["fixture_cached"]=outcome["cached"]
@@ -116,7 +142,7 @@ if deterministic or live:
     except ResourceBusy as exc:
         st.warning(f"Demo busy or request limit reached. Try again in {exc.retry_after} seconds. No new run started; any results below are from your last completed run.")
     except Denied:
-        st.error("Live approval expired or was revoked. No model request authorized.")
+        st.error("Your session or approval is no longer valid. Sign in again before retrying.")
 results=st.session_state["results"]
 if results:
     st.caption("Last run: guarded live executive inference requested." if st.session_state.get("live_requested") else "Last run: deterministic fixtures. Toggle controls and rerun to demonstrate isolation.")

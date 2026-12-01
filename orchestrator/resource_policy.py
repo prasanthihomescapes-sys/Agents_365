@@ -54,7 +54,7 @@ class Admission:
 
     @contextmanager
     def admit(self, session, subject=None):
-        # Caller supplies a server session and only a verified OIDC subject.
+        # Caller supplies server session and a policy-validated subject/rate key.
         keys = [self._key("session:", session)]
         if subject is not None:
             keys.append(self._key("subject:", subject))

@@ -56,3 +56,12 @@ existing approval/audit/budget gates retained. Add concurrency, cache, authoriza
 and interactive regressions plus resource operating guide. No prior head changed,
 merge, deployment, live activation, secret read or paid provisioning. Exact fresh
 CI evidence and independent qualifying review required.
+
+## SEC-005 — 2026-12-01 (unreleased)
+Google-free tester codes, bounded attempt/session registry, per-account demo
+admission, login/logout and private pack generation. Configured tester entry
+replaces anonymous entry, malformed configuration fails closed, live/admin
+authorization remains separate. Twelve new adversarial/unit tests plus login UI
+release smoke. Preserves PR #1–#14 heads; no merge or deployment. Records F-17/F-18
+as open production issues; Neon Free instructions prepared for the owner, no hosted
+migration. Full exact-candidate CI and independent review required.

@@ -51,3 +51,12 @@ limits supplement a global process cap; live grants and accounting are unchanged
 and every live attempt bypasses the cache. This supersedes the absence of
 application workload limits described above, not the remaining edge/OS isolation
 requirements. See [resource protection](RESOURCE_PROTECTION.md).
+
+SEC-005 adds optional generated demo access codes, never live/admin identities.
+Only hashes belong in private configuration; codes are outside Git and logging.
+Malformed nonempty configuration denies login. Token expiry, config rotation,
+logout and restart revoke access; login and run admission are separately bounded.
+See [tester accounts](TESTER_ACCOUNTS.md). F-17 (anonymous session reset/shared
+budget starvation) and F-18 (per-process counters/cache) remain open for production;
+single-process fictional demo only. Hash-only configuration is still private and
+must not be bundled into public artifacts. Independent review remains required.

@@ -115,3 +115,18 @@ This evidence-only checkpoint update requires fresh CI on its own resulting SHA;
 the final head/merge evidence and remaining gates are maintained in PR #6's body
 without further code changes. Keep draft and live disabled pending actual review
 and all deployment, provider, identity and resource-isolation release gates.
+
+## CP-SEC005-PREP — 2026-12-01
+Resumed unchanged PR #6 head c9b7f2a7d3dc904429e44afe83c2fa70015d8e18 on isolated
+feature/demo-tester-accounts. Remote inspection found PR #1 closed and newer PRs
+#7–#14; none are modified here. SEC-004A/B names already assigned; this candidate
+uses SEC-005. User selected three demo accounts and Neon Free, then requested
+owner-run database setup. Render creation returned INVALID_ARGUMENT; subsequent
+list confirmed no PostgreSQL instance. No paid resource, hosted migration or live
+activation occurred. Reviewer-provided F-17/F-18 remain P3 production gates, not
+formal approval. Twelve tester unit tests pass locally with workspace temp storage;
+first invocation used the wrong import cwd, then the restricted OS temp path failed;
+correct cwd and an outside-checkout writable temp directory resolved both. No test
+was skipped or weakened. Linux full release/real PostgreSQL/exact-SHA CI is pending
+publication and must be recorded before any promotion. Local Windows baseline
+limitations remain CP-015; do not claim a full Windows release pass.

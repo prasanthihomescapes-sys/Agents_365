@@ -16,3 +16,5 @@ release-evidence*.json
 
 .streamlit/secrets.toml
 agents365-auth.toml
+agents365-testers.env
+agents365-tester-access.txt

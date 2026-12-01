@@ -83,3 +83,12 @@ fixture digest in its key, returning independent copies. See
 [resource protection](RESOURCE_PROTECTION.md) for exact bounds, test coverage and
 residual CPU/RAM, network, restart and multi-process limitations. CLI/legacy entry
 points remain owner-local and outside this public execution boundary.
+
+## SEC-005: separate demo identity
+Private generated code -> bounded login admission -> opaque session bound to the
+server browser session -> revalidation before each demo run -> per-tester resource
+subject -> deterministic fixture cache/runner. Tester identities never enter OIDC
+Principal, administrator, approval or broker authority. Session/config bounds and
+rotation are specified in [tester accounts](TESTER_ACCOUNTS.md). No persistent
+authentication database or new dependency. Hosted ledger setup remains a separate
+reviewed migration; later PR #8/#10/#13 integration is not implied by this branch.

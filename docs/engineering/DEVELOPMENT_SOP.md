@@ -69,3 +69,32 @@ an approved release use reviewed revert, retain ledgers and keep live disabled.
 Assumption: one Streamlit application process/instance; distributed deployment and
 edge limits need a separate design and owner approval. Independent review remains
 an outstanding release gate.
+
+## SEC-005 — declared 2026-11-28, identifier reconciled 2026-12-01
+Owner requests Google-free tester01, tester02 and tester03, each demo-only. Baseline
+c9b7f2a7d3dc904429e44afe83c2fa70015d8e18 (PR #6; exact push release
+46136629615 and PR release 46136633540 green; 88 tests). Separate branch
+feature/demo-tester-accounts preserves all prior heads. Scope: generated high-entropy
+tester access codes, hash-only private configuration, bounded login attempts and
+server sessions, login/logout UI, resource subject accounting, private pack generator,
+negative/unit/UI tests and engineering records. Allowed files: orchestrator/tester_auth.py,
+orchestrator/{dashboard,demo_service,resource_policy}.py, orchestrator/tests/test_tester_auth.py,
+scripts/{create_tester_pack,release_check}.py, .gitignore, docs/{TESTER_ACCOUNTS,
+POSTGRES_FINANCIAL_POLICY,HLD,CODEINDEX,SECURITY,RUNBOOK}.md and
+docs/engineering/{DEVELOPMENT_SOP,DECISIONS,CHANGELOG,CHECKPOINTS,LEARNING_KB}.md.
+Tester sessions are never OIDC Principals; no live/admin capability, no customer data,
+no Google project, no database-backed login required. Configured tester access replaces
+anonymous entry; absent config preserves the existing public demo. Malformed nonempty
+config denies login. Risk: process-local limits/sessions reset on restart; codes are
+bearer credentials, not identity verification or a general password system.
+Acceptance: wrong/unknown/malformed/rotated credentials, expiry, logout, cross-session
+replay, bounded storage and concurrent attempts, live/admin denial even with live flags
+set; full existing release gate and real disposable PostgreSQL checks. Private generated
+codes must remain outside Git/logs. Rollback: leave draft unmerged, or reviewed revert;
+keep live disabled and retain all accounting. No deployment or merge without qualifying
+independent approval and exact green CI. PostgreSQL hosting is a separate owner-requested
+setup; owner selected Neon Free and requested a pack to run themselves. No schema or
+runtime TLS-policy weakening is in scope. On resumption, PRs #8/#10 already used SEC-004A/B;
+renamed this declaration SEC-005 to avoid conflicting change IDs. PR #6 head is unchanged.
+This branch stays on that reviewed source baseline; later public-boundary and ledger
+branches need a separately reviewed integration, not silent overwriting or merging here.
