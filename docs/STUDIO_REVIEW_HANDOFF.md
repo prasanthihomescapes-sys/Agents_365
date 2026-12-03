@@ -54,8 +54,32 @@ Git baseline is a fact about the snapshot, not a substitute for approval.
 If launch evidence or the audit ledger cannot be verified, the CLI
 returns an explicit denial and exits nonzero; it does not claim an audit
 receipt was written. A recording failure requires reconciliation rather
-than a blind retry. The v2 review policy and v7 verifier require fresh,
+than a blind retry. The v2 review policy and v8 verifier require fresh,
 separately retained digests; older receipts are not used as v2 evidence.
+
+### Three memory layers
+
+- **Attempt scratch** holds only the expected snapshot digest for the exact
+  reserved request and approved capsule. It is kept in process, consumed
+  once, dropped on every exit, and cannot be read after its deadline. A
+  changed request or capsule cannot use it. This is reference isolation,
+  not secure memory erasure or storage for build contents.
+- **Run history** reuses the existing local append-only audit ledger. The
+  read-only reference API needs an independently retained current audit
+  tail and exact request, packet, candidate and capsule digests. It checks
+  the chain and the committed outcome binding. A reference can be reused
+  for at most seven days; this does not delete the operator's audit log.
+  The result does not expose verifier output, scratch, raw prompts or a
+  permission. Exact review replay still has its separate work-order expiry.
+- **Approved knowledge** verifies a versioned precedent reference against a
+  separately retained owner pin, exact scope, and independently verified
+  source evidence, within a bounded lifetime. The verifier does not create
+  precedents, read untrusted raw notes, promote history into knowledge, or
+  grant authority. No live knowledge catalog is connected, and the review
+  policy still requires separate human approval.
+
+The v8 offline Studio profile covers these memory boundaries. Missing
+required references fail explicitly and are never interpreted as approval.
 
 The public fixture evaluator cannot submit evidence for the bound policy.
 A local receipt is not a signature, credentials, or production approval.

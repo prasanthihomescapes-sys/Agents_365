@@ -11,6 +11,7 @@ from unittest.mock import patch
 from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
+from studio_memory import HISTORY_REUSE_SECONDS, MemoryBlocked, review_history
 from studio_review_handoff import ReviewBlocked, review_handoff
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, GateError, evaluate_shadow, policy_document
 from studio_verification_runner import RunnerError, prepare
@@ -209,9 +210,12 @@ class ReviewHandoffTests(unittest.TestCase):
     def test_proof_observed_after_approval_expiry_stays_blocked(self):
         from types import SimpleNamespace
 
-        with patch("studio_review_handoff.run", return_value=self.runner_result()), patch(
-                "studio_review_handoff.time", SimpleNamespace(time=lambda: self.capsule["capsule"]["expires_at"])):
+        expiry = self.capsule["capsule"]["expires_at"]
+        seconds = iter([expiry - 1, expiry])
+        with patch("studio_review_handoff.run", return_value=self.runner_result()) as runner, patch(
+                "studio_review_handoff.time", SimpleNamespace(time=lambda: next(seconds))):
             outcome = self.result()
+        runner.assert_called_once()
         self.assertEqual(outcome["reason"], "verification_expired")
         self.assertIsNone(outcome["verification"])
         self.assertFalse(outcome["authorized"])
@@ -274,6 +278,30 @@ class ReviewHandoffTests(unittest.TestCase):
         self.assertFalse(outcome["authorized"])
         self.assertNotIn(str(private), result.stdout + result.stderr)
         self.assertFalse((self.root / "not-started.sqlite").exists())
+
+    def test_history_checks_trusted_tail_exact_scope_and_reuse_period(self):
+        with patch("studio_review_handoff.run", return_value=self.runner_result()) as runner:
+            outcome = self.result()
+            audit = outcome["audit"]
+            params = {key: audit["receipt"][key]
+                      for key in ("request_id", "subject_sha256", "candidate_sha256", "capsule_sha256")}
+            params.update(trusted_audit_tail=audit["audit_chain_sha256"], now=audit["audit_recorded_at"])
+            summary = review_history(self.audit, **params)
+            self.assertEqual(summary["receipt_sha256"], audit["receipt_sha256"])
+            self.assertEqual(summary["usage"], "historical_reference_only")
+            self.assertFalse(summary["authorized"])
+            self.assertNotIn("verification", summary)
+            for field, value, code in (
+                ("request_id", "0" * 64, "missing_run_history"),
+                ("trusted_audit_tail", "0" * 64, "unverified_history_provenance"),
+                ("trusted_audit_tail", None, "missing_memory_evidence"),
+                ("candidate_sha256", "0" * 64, "history_scope_mismatch"),
+                ("now", params["now"] + HISTORY_REUSE_SECONDS, "history_outside_reuse_window"),
+            ):
+                with self.assertRaisesRegex(MemoryBlocked, code):
+                    review_history(self.audit, **{**params, field: value})
+        runner.assert_called_once()
+        self.assertEqual(self.audit.verify()["records"], 1)
 
     def test_finished_run_cannot_be_changed_or_deleted_normally(self):
         with patch("studio_review_handoff.run", return_value=self.runner_result()):

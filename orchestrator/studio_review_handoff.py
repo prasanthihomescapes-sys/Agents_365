@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from core import encode, fingerprint
+from studio_memory import AttemptIdentity, AttemptScratch, MemoryBlocked
 from studio_packet_verify import InvalidPacket, is_digest, load_packet, verify_packet
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, GateError, policy_document, require
 from studio_verification_runner import RunnerError, prepare, run, snapshot_digest, snapshot_entries
@@ -214,18 +215,27 @@ def review_handoff(repo, packet, order, capsule, approved_capsule_digest, expect
     if prior is not None:
         return {**prior, "reused_recorded_verification": True}
 
+    identity = AttemptIdentity(request_id, approved_capsule_digest)
+    scratch = None
     try:
+        scratch = AttemptScratch(identity, snapshot, capsule["expires_at"], now=time.time())
         observed = run(repo, packet, order, capsule, approved_capsule_digest)
+        output = runner_check(observed, capsule, scratch.take(identity, now=time.time()), approved_capsule_digest)
+    except MemoryBlocked as exc:
+        if exc.reason != "scratch_expired":
+            raise ReviewBlocked("review_reconciliation_required",
+                                "Attempt scratch could not be verified; reconcile before retrying.",
+                                missing=exc.missing_evidence) from None
+        output = (False, "verification_expired", None, [])
     except (RunnerError, WorkOrderError, InvalidPacket, OSError):
         output = (False, "verification_unavailable", None, ["isolated_suite_result"])
     except Exception:
         raise ReviewBlocked("review_reconciliation_required",
                             "Verifier stopped without a confirmed outcome; reconcile before any new attempt.",
                             missing=["isolated_suite_result"]) from None
-    else:
-        output = runner_check(observed, capsule, snapshot, approved_capsule_digest)
-        if output[2] is not None and time.time() >= capsule["expires_at"]:
-            output = (False, "verification_expired", None, [])
+    finally:
+        if scratch is not None:
+            scratch.close()
 
     receipt = receipt_for(*output)
     try:
