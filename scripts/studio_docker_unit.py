@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "orchestrator"))
 from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
+from studio_builder_handoff import prepare_builder, stage_builder_patch
 from studio_review_handoff import review_handoff
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, policy_document
 from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare
@@ -42,10 +43,22 @@ def verify(image_id, base_image, base_id):
                           "Run all five Studio test modules\nNo empty, skipped, or failed tests\nStage only the synthetic marker")
         packet = run_studio(root / "planning", brief)
         work = draft(repo, packet, fingerprint(packet), [PATH], 900)
-        with (repo / PATH).open("x", encoding="utf-8") as marker:
-            marker.write('"""Synthetic CI marker; never published or imported."""\n')
-        git(repo, "add", "--", PATH)
-        capsule = prepare(repo, packet, work["work_order"], work["work_order_sha256"], image_id, "studio-unit")
+        approved = work["work_order_sha256"]
+        child = prepare_builder(repo, packet, work["work_order"], approved, [PATH])
+        patch = (f"diff --git a/{PATH} b/{PATH}\nnew file mode 100644\n--- /dev/null\n+++ b/{PATH}\n"
+                 '@@ -0,0 +1 @@\n+"""Synthetic CI marker; never published or imported."""\n').encode()
+        builder_args = (repo, root / "builder-jobs", packet, work["work_order"], approved,
+                        child["contract"], child["contract_sha256"], patch)
+        staged = stage_builder_patch(*builder_args)
+        replay_staged = stage_builder_patch(*builder_args)
+        if (replay_staged["receipt_sha256"] != staged["receipt_sha256"]
+                or replay_staged["reused_staged_candidate"] is not True
+                or git(repo, "status", "--porcelain")):
+            raise RuntimeError("Builder replay or clean-source boundary did not hold.")
+        repo = Path(staged["candidate_path"])
+        capsule = prepare(repo, packet, work["work_order"], approved, image_id, "studio-unit")
+        if capsule["capsule"]["candidate_sha256"] != staged["receipt"]["candidate_sha256"]:
+            raise RuntimeError("The verification capsule does not bind the staged builder artifact.")
         ledger = AuditLedger(root / "review-audit.sqlite")
         try:
             args = (repo, packet, work["work_order"], capsule["capsule"], capsule["capsule_sha256"],
@@ -69,6 +82,8 @@ def verify(image_id, base_image, base_id):
             "dependency_lock_sha256": sha(ROOT / "scripts/studio-ci/requirements.lock"),
             "image_recipe_sha256": sha(ROOT / "scripts/studio-ci/Dockerfile"),
             "required_modules": list(STUDIO_TESTS), "minimum_tests": MIN_STUDIO_TESTS,
+            "builder_receipt": staged["receipt"], "builder_receipt_sha256": staged["receipt_sha256"],
+            "builder_replayed_without_restaging": True,
             "verification": handoff["verification"], "review_handoff": handoff["audit"],
             "review_state": handoff["status"], "replayed_without_rerun": True,
             "audit_proof": audit_proof, "release_authorized": False,
@@ -89,6 +104,7 @@ def main():
         print("Isolated Studio suite did not pass; output digest is in the receipt.", file=sys.stderr)
         return 1
     print(f"Offline Studio suite passed: {len(STUDIO_TESTS)} required modules, at least {MIN_STUDIO_TESTS} tests.")
+    print("Narrow builder draft staged in a disposable checkout; exact replay did not restage.")
     print("Bound review verified technical evidence and replay; human policy approval remained required.")
     return 0
 
