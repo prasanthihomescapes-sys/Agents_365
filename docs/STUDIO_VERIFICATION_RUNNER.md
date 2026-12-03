@@ -98,3 +98,6 @@ The version-4 Studio profile includes the [bound review handoff and replay check
 The version-5 profile exercises the [narrow builder contract and local staging](STUDIO_BUILDER_HANDOFF.md) before the same independently isolated review.
 
 The version-6 profile checks the three-layer context digest before binding the staged candidate to the review.
+
+The version-7 profile checks provenance against the approved snapshot
+manifest and exercises explicit missing, stale and audit-failure denials.

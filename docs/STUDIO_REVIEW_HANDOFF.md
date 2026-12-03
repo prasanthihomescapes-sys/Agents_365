@@ -1,6 +1,6 @@
 # Bind review to observed Studio evidence
 
-The bound review handoff verifies three technical gates directly, rather
+The bound review handoff checks four gates, verifying the three technical gates directly, rather
 than consuming a pasted verification receipt:
 
 1. **Input:** recheck canonical intake against the anchored packet digest
@@ -8,8 +8,10 @@ than consuming a pasted verification receipt:
 2. **Tool:** independently recompute the staged work-order scope and the
    approved capsule, including the commit, files, image, profile and expiry.
 3. **Output:** invoke the full Studio test profile through the isolated
-   runner from the controller. Compare the returned candidate, image and
-   capsule IDs, then retain only the fixed proof references.
+   runner from the controller. Compare candidate, image, capsule and the
+   independently derived Git snapshot manifest. A matching digest format
+   or a caller's source claim alone is not proof. Retain only fixed proof
+   fields from a verified result.
 4. **Policy:** record that a separate human precedent is still required.
    The outcome can be `ready_for_owner_review`, but it cannot be
    authorized and can never grant release permission.
@@ -21,7 +23,7 @@ a trusted channel; never accept either from an untrusted request. Print the
 versioned policy:
 
 ```sh
-python orchestrator/studio_shared_gates.py policy --version studio-shared-gates-bound-v1
+python orchestrator/studio_shared_gates.py policy --version studio-shared-gates-bound-v2
 ```
 
 Then run the local handoff. Keep the evidence files and private audit ledger
@@ -36,12 +38,24 @@ python orchestrator/studio_review_handoff.py /tmp/packet.json /tmp/order.json /t
 
 There is no CLI field for purported test results. A syntax-only pass is not
 accepted. A completed exact replay returns the stored evidence without
-launching a second container, and it first rechecks current scope and
-expiry. The controller reserves the capsule before execution and records
+launching a second container. First it rechecks current scope and expiry,
+then validates the audit chain and compares the stored outcome with a
+reconstructed receipt for the current approved manifest. The controller reserves the capsule before execution and records
 its redacted decision atomically with the outcome. If it stops unexpectedly
 while reserved, retry **holds for reconciliation** rather than guessing
 whether execution happened. This increment has no automatic reservation
 reset. Keep the same private ledger; recreating it would lose replay state.
+
+Missing results and fields are named in the redacted receipt. Wrong
+snapshot provenance, an expired result, a failed suite and an unavailable
+verifier have different denial codes. Missing owner precedent is always
+declared and never authorizes anything. Confirmed absence at an approved
+Git baseline is a fact about the snapshot, not a substitute for approval.
+If launch evidence or the audit ledger cannot be verified, the CLI
+returns an explicit denial and exits nonzero; it does not claim an audit
+receipt was written. A recording failure requires reconciliation rather
+than a blind retry. The v2 review policy and v7 verifier require fresh,
+separately retained digests; older receipts are not used as v2 evidence.
 
 The public fixture evaluator cannot submit evidence for the bound policy.
 A local receipt is not a signature, credentials, or production approval.

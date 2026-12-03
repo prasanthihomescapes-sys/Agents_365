@@ -11,6 +11,7 @@ remain separate from CI success.
 | Bound review evidence | `cca566e`, [offline technical handoff and replay](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/47084955452) | Controller verifies its own adapter results. Human precedent still blocks authorization |
 | Draft-only builder delegation | `848949d`, [offline builder and review](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/47086305334) | Controller stages one disposable candidate and binds it to the independent review. No live agent dispatch or release |
 | Three-layer builder context | [Authority, task, evidence](../STUDIO_BUILDER_HANDOFF.md), added with this increment | Rebuilt and verified at staging; task text and evidence cannot extend child authority |
+| Explicit evidence provenance gate | [Bound review v2](../STUDIO_REVIEW_HANDOFF.md) | Exact-manifest comparison, missing evidence declared, and audit failures block until reconciliation. No authority granted |
 | Next integration boundary | State and memory hygiene | Open: separate child scratch, durable run history and approved knowledge; enforce expiry and scoped mock capabilities |
 
 Track verified outcomes and commit/CI references here when making meaningful

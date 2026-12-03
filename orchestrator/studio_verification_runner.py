@@ -19,7 +19,7 @@ from core import fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 from studio_work_order import WorkOrderError, check, git, is_oid
 
-POLICY = "studio-local-verification-v6"
+POLICY = "studio-local-verification-v7"
 MAX_SECONDS = 120
 MAX_OUTPUT = 256 * 1024
 MAX_FILE = 2 * 1024 * 1024
@@ -35,7 +35,7 @@ STUDIO_TESTS = (
     "test_studio_work_order.py", "test_studio_verification_runner.py", "test_studio_shared_gates.py", "test_studio_review_handoff.py",
     "test_studio_builder_handoff.py", "test_studio_builder_context.py",
 )
-MIN_STUDIO_TESTS = 84
+MIN_STUDIO_TESTS = 90
 
 PROFILES = {
     "boundary-smoke": (
@@ -120,8 +120,8 @@ def safe_path(path):
     return parts
 
 
-def export(repo, target, scope):
-    """Materialize proven blobs only. No checkout hooks, worktree files or .git mounts."""
+def snapshot_entries(repo, scope):
+    """Derive the exact manifest from the checked base tree and staged blob identities."""
     entries = {}
     raw = git(repo, "ls-tree", "-r", "--full-tree", "-z", scope["base_tree"])
     for record in raw.removesuffix(b"\0").split(b"\0"):
@@ -142,9 +142,19 @@ def export(repo, target, scope):
         entries[path] = ("100644", row["after_blob"])
     require(0 < len(entries) <= MAX_FILES, "Candidate file count exceeds the limit.")
 
+    return sorted(entries.items())
+
+
+def snapshot_digest(entries):
+    return fingerprint([[path, *entry] for path, entry in entries])
+
+
+def export(repo, target, scope):
+    """Materialize proven blobs only. No checkout hooks, worktree files or .git mounts."""
+    entries = snapshot_entries(repo, scope)
     target.mkdir(mode=0o755)
     total = 0
-    for path, (mode, oid) in sorted(entries.items()):
+    for path, (mode, oid) in entries:
         size = int(git(repo, "cat-file", "-s", oid))
         total += size
         require(0 <= size <= MAX_FILE and total <= MAX_SNAPSHOT, "Candidate exceeds the snapshot byte limit.")
@@ -160,7 +170,7 @@ def export(repo, target, scope):
     # Ensure an unprivileged container can traverse the exported snapshot under any umask.
     for directory, _, _ in os.walk(target):
         Path(directory).chmod(0o755)
-    return fingerprint([[path, *entries[path]] for path in sorted(entries)])
+    return snapshot_digest(entries)
 
 
 def docker_args(snapshot, image, name, profile):

@@ -16,7 +16,7 @@ from core import encode, fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 
 POLICY_VERSION = "studio-shared-gates-v1"
-BOUND_POLICY_VERSION = "studio-shared-gates-bound-v1"
+BOUND_POLICY_VERSION = "studio-shared-gates-bound-v2"
 OPERATION = "review_candidate"
 MAX_EVIDENCE_TTL = 3600
 ZERO = "0" * 64
@@ -45,7 +45,7 @@ POLICIES = MappingProxyType({
     BOUND_POLICY_VERSION: (
         Gate("intake_scoped", "input", "packet-verifier", "anchored planning packet"),
         Gate("work_order_scoped", "tool", "work-order-verifier", "candidate-bound staged scope"),
-        Gate("independent_output_check", "output", "isolated-runner", "in-process isolated Studio suite result"),
+        Gate("independent_output_check", "output", "isolated-runner", "in-process isolated Studio suite result bound to the approved snapshot manifest"),
         Gate("owner_precedent_bound", "policy", "human-policy-authority", "separate human precedent; not activated"),
     ),
 })

@@ -1,4 +1,7 @@
+import json
+import os
 import sqlite3
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -8,7 +11,7 @@ from unittest.mock import patch
 from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
-from studio_review_handoff import review_handoff
+from studio_review_handoff import ReviewBlocked, review_handoff
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, GateError, evaluate_shadow, policy_document
 from studio_verification_runner import RunnerError, prepare
 from studio_work_order import REPOSITORY, draft
@@ -61,10 +64,14 @@ class ReviewHandoffTests(unittest.TestCase):
                               approved or self.capsule["capsule_sha256"], pin, self.audit)
 
     def runner_result(self, success=True):
+        objects = []
+        for path in (PATH,):
+            oid = self.git("rev-parse", ":" + path).strip()
+            objects.append([path, "100644", oid])
         return {
             "capsule_sha256": self.capsule["capsule_sha256"],
             "candidate_sha256": self.capsule["capsule"]["candidate_sha256"],
-            "image_id": IMAGE, "profile": "studio-unit", "snapshot_sha256": "c" * 64,
+            "image_id": IMAGE, "profile": "studio-unit", "snapshot_sha256": fingerprint(objects),
             "output_sha256": "d" * 64, "runtime": "local_docker_only", "release_authorized": False,
             "status": "verification_passed" if success else "verification_failed",
             "exit_code": 0 if success else 1, "test_suite_passed": success,
@@ -79,6 +86,10 @@ class ReviewHandoffTests(unittest.TestCase):
         receipt = outcome["audit"]["receipt"]
         self.assertEqual([c["passed"] for c in receipt["checks"]], [True, True, True, False])
         self.assertEqual(receipt["decision"], "denied")
+        self.assertEqual(receipt["expected_snapshot_sha256"], outcome["verification"]["snapshot_sha256"])
+        self.assertEqual(receipt["checks"][2]["verified_source"], "isolated-runner")
+        self.assertEqual(receipt["checks"][3]["missing_evidence"], ["owner_approved_precedent"])
+        self.assertIsNone(receipt["checks"][3]["verified_source"])
         self.assertFalse(outcome["release_authorized"])
         self.assertEqual(self.audit.verify(outcome["audit"]["audit_chain_sha256"])["records"], 1)
         self.assertNotIn(b"DO-NOT-LOG-RAW-CANARY", (self.root / "audit.sqlite").read_bytes())
@@ -95,9 +106,11 @@ class ReviewHandoffTests(unittest.TestCase):
 
     def test_unknown_execution_outcome_blocks_retry(self):
         with patch("studio_review_handoff.run", side_effect=RuntimeError("ambiguous process stop")) as runner:
-            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+            with self.assertRaisesRegex(ReviewBlocked, "reconcile") as blocked:
                 self.result()
-            with self.assertRaisesRegex(GateError, "reconcile"):
+            self.assertNotIn("ambiguous process stop", str(blocked.exception))
+            self.assertEqual(blocked.exception.outcome()["missing_evidence"], ["isolated_suite_result"])
+            with self.assertRaisesRegex(ReviewBlocked, "reconcile"):
                 self.result()
         runner.assert_called_once()
         self.assertEqual(self.audit.verify()["records"], 0)
@@ -109,7 +122,9 @@ class ReviewHandoffTests(unittest.TestCase):
         runner.assert_called_once()
         self.assertEqual(result["status"], "verification_blocked")
         self.assertIsNone(result["verification"])
-        self.assertEqual(result["audit"]["receipt"]["checks"][2]["reason"], "verification_unavailable")
+        check = result["audit"]["receipt"]["checks"][2]
+        self.assertEqual(check["reason"], "verification_unavailable")
+        self.assertEqual(check["missing_evidence"], ["isolated_suite_result"])
         self.assertTrue(replay["reused_recorded_verification"])
 
     def test_verified_test_failure_stays_blocked(self):
@@ -156,6 +171,109 @@ class ReviewHandoffTests(unittest.TestCase):
         result = evaluate_shadow(request, [{"caller_claim": "passed"}], PIN, advisory_score=100)
         self.assertEqual(result["reason"], "bound_policy_rejects_caller_evidence")
         self.assertFalse(result["authorized"])
+
+    def test_missing_entire_result_is_declared_and_exact_replay_does_not_retry(self):
+        with patch("studio_review_handoff.run", return_value=None) as runner:
+            outcome = self.result()
+            replay = self.result()
+        runner.assert_called_once()
+        self.assertEqual(outcome["status"], "verification_blocked")
+        self.assertEqual(outcome["reason"], "missing_verifier_result")
+        self.assertEqual(outcome["audit"]["receipt"]["checks"][2]["missing_evidence"], ["isolated_suite_result"])
+        self.assertEqual(outcome["audit"], replay["audit"])
+        self.assertFalse(outcome["authorized"])
+
+    def test_null_and_omitted_fields_are_named_without_crediting_source(self):
+        observed = self.runner_result()
+        observed["output_sha256"] = None
+        del observed["snapshot_sha256"]
+        with patch("studio_review_handoff.run", return_value=observed):
+            outcome = self.result()
+            replay = self.result()
+        check = outcome["audit"]["receipt"]["checks"][2]
+        self.assertEqual(check["reason"], "missing_verifier_fields")
+        self.assertEqual(check["missing_evidence"], ["output_sha256", "snapshot_sha256"])
+        self.assertIsNone(check["verified_source"])
+        self.assertNotIn("artifact_sha256", check)
+        self.assertEqual(outcome["audit"], replay["audit"])
+        self.assertFalse(outcome["release_authorized"])
+
+    def test_valid_digest_for_other_snapshot_never_counts_as_provenance(self):
+        observed = {**self.runner_result(), "snapshot_sha256": "f" * 64}
+        with patch("studio_review_handoff.run", return_value=observed):
+            outcome = self.result()
+        self.assertEqual(outcome["reason"], "verifier_snapshot_mismatch")
+        self.assertIsNone(outcome["verification"])
+        self.assertFalse(outcome["authorized"])
+
+    def test_proof_observed_after_approval_expiry_stays_blocked(self):
+        from types import SimpleNamespace
+
+        with patch("studio_review_handoff.run", return_value=self.runner_result()), patch(
+                "studio_review_handoff.time", SimpleNamespace(time=lambda: self.capsule["capsule"]["expires_at"])):
+            outcome = self.result()
+        self.assertEqual(outcome["reason"], "verification_expired")
+        self.assertIsNone(outcome["verification"])
+        self.assertFalse(outcome["authorized"])
+
+    def test_stale_version_does_not_accept_previous_policy_pin(self):
+        outdated = policy_document(BOUND_POLICY_VERSION)
+        outdated["version"] = "studio-shared-gates-bound-v1"
+        outdated["gates"][2]["required_evidence"] = "in-process isolated Studio suite result"
+        with patch("studio_review_handoff.run") as runner:
+            with self.assertRaises(ReviewBlocked) as blocked:
+                self.result(pin=fingerprint(outdated))
+        runner.assert_not_called()
+        self.assertEqual(blocked.exception.outcome()["reason"], "unverified_policy_provenance")
+
+    def test_audit_write_failure_is_explicit_and_holds_reserved_run(self):
+        with patch("studio_review_handoff.run", return_value=self.runner_result()) as runner:
+            with patch.object(self.audit, "_record", side_effect=sqlite3.OperationalError("private audit path")):
+                with self.assertRaises(ReviewBlocked) as blocked:
+                    self.result()
+            with self.assertRaisesRegex(ReviewBlocked, "reconcile"):
+                self.result()
+        runner.assert_called_once()
+        result = blocked.exception.outcome()
+        self.assertEqual(result["reason"], "audit_recording_failed")
+        self.assertEqual(result["missing_evidence"], ["committed_audit_receipt"])
+        self.assertFalse(result["authorized"])
+        self.assertNotIn("private audit path", str(result))
+        self.assertEqual(self.audit.verify()["records"], 0)
+
+    def test_unverifiable_audit_never_returns_replay(self):
+        with patch("studio_review_handoff.run", return_value=self.runner_result()) as runner:
+            self.result()
+            with patch.object(self.audit, "verify", side_effect=GateError("audit chain mismatch")):
+                with self.assertRaises(ReviewBlocked) as blocked:
+                    self.result()
+        runner.assert_called_once()
+        self.assertEqual(blocked.exception.outcome()["reason"], "audit_provenance_unverified")
+
+    def test_incomplete_launch_can_never_start_verification(self):
+        with patch("studio_review_handoff.run") as runner:
+            with self.assertRaises(ReviewBlocked) as blocked:
+                review_handoff(self.repo, None, None, self.capsule["capsule"],
+                               self.capsule["capsule_sha256"], PIN, self.audit)
+        runner.assert_not_called()
+        self.assertEqual(blocked.exception.outcome()["missing_evidence"], ["packet", "work_order"])
+        self.assertEqual(self.audit.verify()["records"], 0)
+
+    def test_cli_declares_all_missing_files_and_does_not_create_an_audit(self):
+        private = self.root / "private-input-location"
+        tool = Path(__file__).resolve().parents[1] / "studio_review_handoff.py"
+        result = subprocess.run(
+            [sys.executable, str(tool), str(private / "packet"), str(private / "order"), str(private / "capsule"),
+             "--repo", str(self.repo), "--ledger", str(self.root / "not-started.sqlite"),
+             "--approved-capsule-digest", self.capsule["capsule_sha256"], "--review-policy-digest", PIN],
+            check=False, text=True, capture_output=True, timeout=20, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome["reason"], "missing_review_evidence")
+        self.assertEqual(outcome["missing_evidence"], ["packet", "work_order", "capsule"])
+        self.assertFalse(outcome["authorized"])
+        self.assertNotIn(str(private), result.stdout + result.stderr)
+        self.assertFalse((self.root / "not-started.sqlite").exists())
 
     def test_finished_run_cannot_be_changed_or_deleted_normally(self):
         with patch("studio_review_handoff.run", return_value=self.runner_result()):
