@@ -18,6 +18,9 @@ def run(args,cwd=ROOT,env=None,capture=False):
 def require(condition,message):
     if not condition: raise RuntimeError(message)
 
+def deterministic_config():
+    run([PY, str(ROOT / "scripts" / "check_demo_env.py")])
+
 def preflight():
     paths=run(["git","ls-files","-z"],capture=True).split("\0")
     patterns=[r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",r"\bgh[pousr]_[A-Za-z0-9]{30,}\b",r"\bgithub_pat_[A-Za-z0-9_]{40,}\b",r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b",r"\bAKIA[A-Z0-9]{16}\b"]
@@ -102,7 +105,8 @@ def dashboard():
     print("Public dashboard smoke passed",flush=True)
 
 def main():
-    stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
+    stages=[("deterministic_config",deterministic_config),
+            ("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
             ("orchestrator_tests",lambda:tests("orchestrator")),("cli_smoke",smoke),("dashboard_smoke",dashboard)]
     evidence={"commit":run(["git","rev-parse","HEAD"],capture=True).strip(),
               "worktree_dirty":bool(run(["git","status","--porcelain"],capture=True).strip()),
