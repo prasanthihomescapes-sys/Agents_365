@@ -76,6 +76,11 @@ def evidence(control, role, task, payload, version):
     }
 
 
+def studio_job_id(request, *, sample=False, version=VERSION):
+    """Compute the local run identifier; this does not validate or authorize intake."""
+    return fingerprint([version, request, sample])
+
+
 def run_studio(root, request, *, sample=False, version=VERSION, langgraph=False):
     """Ingest only validated text. Restricted briefs and unofficial fixture claims fail closed."""
     validate(request, INTAKE)
@@ -85,7 +90,7 @@ def run_studio(root, request, *, sample=False, version=VERSION, langgraph=False)
         raise ValueError("Workflow selection must be a boolean.")
     if version not in ROLE_SETS:
         raise ValueError("Unknown Studio role roster.")
-    job = fingerprint([version, request, sample])
+    job = studio_job_id(request, sample=sample, version=version)
     directory = Path(root) / job
     with _LOCK:
         control = Orchestrator(directory / "studio.sqlite", "engineering-studio", studio_registry(version))

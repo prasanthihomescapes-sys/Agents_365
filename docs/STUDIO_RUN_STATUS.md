@@ -2,8 +2,10 @@
 
 On a trusted machine that holds the Studio run data, use the full `job_id`
 from the review packet or local caller. Set `--root` to the Studio data root
-under which the run is recorded (the same value as `AGENTS365_STUDIO_HOME`
-when configured). The CLI never starts or retries a job.
+under which the run is recorded. For browser submissions, use that session's
+private child directory under the server's configured `AGENTS365_STUDIO_HOME`
+parent (or under the system temporary directory if unset). Existing standalone
+Studio callers still choose their own root. The CLI never starts or retries a job.
 
 ```sh
 python orchestrator/studio_run_status.py --root /path/to/local/studio --job FULL_JOB_ID
@@ -30,3 +32,21 @@ The CLI exits 0 only for `roles_verified`, and 2 for every other outcome.
 The query reuses the Studio role evidence checks against the same SQLite
 snapshot. It does not validate the job against an externally retained
 release receipt, and does not treat SQLite as a remotely attested source.
+
+
+## Studio screen
+
+Run `streamlit run studio_app.py --server.address 127.0.0.1` locally, then
+submit the short form or run the fictional example. The **Run timeline** shows
+the last role verified, the current checkpoint when known, and which roles
+were verified. Use **Refresh status** to read a fresh snapshot without
+resubmitting, retrying, or granting authority. If the evidence no longer
+verifies, the review packet and its download are hidden.
+
+The timeline shows only the latest submission made in the current browser
+session. Identical briefs in separate sessions have separate local ledgers.
+A fresh session does not browse other runs. This is session visibility for a
+trusted local pilot, not tenant authentication or a persistent web login.
+The app remains synchronous; it does not add a background worker or promise
+live progress. Operators remain responsible for retaining and cleaning up
+local records under their chosen storage directory.

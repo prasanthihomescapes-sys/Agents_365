@@ -6,10 +6,23 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core import Orchestrator
 from engineering_roles import DATA_TYPE, ROLES, normalize
 from engineering_studio import run_studio, sample_brief
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def open_studio():
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
+
+
+def submit_sample_brief(app):
+    app.text_input[0].set_value("CSV export")
+    app.text_area[0].set_value("Export rows as a CSV")
+    app.text_area[1].set_value("Includes columns in the documented order")
+    return app.button(key="FormSubmitter:engineering_brief-Create review packet").click().run()
 
 
 def brief():
@@ -116,6 +129,65 @@ class StudioTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertIn("+    return units * unit_cents", app.code[0].value)
             self.assertTrue(any("owner review" in element.value for element in app.success))
+
+
+    def test_streamlit_status_refresh_does_not_execute_roles(self):
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": str(self.root)}):
+            app = submit_sample_brief(open_studio())
+            self.assertFalse(app.exception)
+            self.assertTrue(any("All role receipts verified" in x.value for x in app.text))
+            self.assertTrue(any("Last verified: Release coordinator" in x.value for x in app.text))
+            self.assertTrue(any("15 of 15 roles verified" in x.value for x in app.caption))
+            with patch("engineering_studio.run_studio", side_effect=AssertionError("unexpected rerun")) as runner:
+                app.button(key="studio_refresh_status").click().run()
+            runner.assert_not_called()
+            self.assertTrue(any("All role receipts verified" in x.value for x in app.text))
+
+    def test_streamlit_identical_brief_has_separate_session_ledgers(self):
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": str(self.root)}):
+            first = submit_sample_brief(open_studio())
+            second = open_studio()
+            self.assertFalse(any(x.value == "Run timeline" for x in second.subheader))
+            second = submit_sample_brief(second)
+            self.assertFalse(first.exception or second.exception)
+            self.assertEqual(first.session_state["studio_job"], second.session_state["studio_job"])
+            self.assertNotEqual(first.session_state["studio_home"], second.session_state["studio_home"])
+            for session in (first, second):
+                home = Path(session.session_state["studio_home"])
+                self.assertEqual(home.parent, self.root)
+                self.assertTrue((home / session.session_state["studio_job"] / "studio.sqlite").is_file())
+
+    def test_streamlit_interruption_shows_verified_prefix_not_raw_error(self):
+        original = Orchestrator.run_one
+
+        def stop_worker(instance):
+            row = instance.db.execute("SELECT id,kind FROM tasks WHERE status='queued'").fetchone()
+            if row["kind"] == "studio.requirements":
+                return original(instance)
+            instance.db.execute("UPDATE tasks SET status='running',lease='fixture',expires=0,attempts=1,"
+                                "error='private-error-sentinel' WHERE id=?", (row["id"],))
+            raise RuntimeError("private-error-sentinel")
+
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": str(self.root)}):
+            with patch.object(Orchestrator, "run_one", stop_worker):
+                app = submit_sample_brief(open_studio())
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Interrupted: the worker lease expired" in x.value for x in app.text))
+        self.assertTrue(any("Last verified: Requirements analyst" in x.value for x in app.text))
+        self.assertFalse(any("private-error-sentinel" in x.value for x in [*app.text, *app.error]))
+        self.assertFalse(any(x.value == "Review packet" for x in app.subheader))
+
+    def test_streamlit_old_packet_hidden_if_ledger_is_no_longer_verified(self):
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": str(self.root)}):
+            app = submit_sample_brief(open_studio())
+            self.assertTrue(any(x.value == "Review packet" for x in app.subheader))
+            path = Path(app.session_state["studio_home"]) / app.session_state["studio_job"] / "studio.sqlite"
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE tasks SET output='{}' WHERE kind='studio.requirements'")
+            app.button(key="studio_refresh_status").click().run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any("Evidence could not be verified" in x.value for x in app.text))
+        self.assertFalse(any(x.value == "Review packet" for x in app.subheader))
 
 
 if __name__ == "__main__":

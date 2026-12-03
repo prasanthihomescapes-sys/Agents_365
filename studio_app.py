@@ -9,8 +9,9 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
-from engineering_studio import run_studio, sample_brief
+from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_packet_verify import verify_packet
+from studio_run_status import status
 
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
 st.title("Engineering Studio")
@@ -18,9 +19,46 @@ st.caption("Agents_365  /  Local pilot")
 st.markdown("Describe the work once. Get an engineering plan, role-by-role deliverables, and a review packet.")
 st.info("Use fictional or non-sensitive information only. This pilot cannot push code, spend money, or release software.")
 
-if "studio_home" not in st.session_state:
-    configured = os.environ.get("AGENTS365_STUDIO_HOME")
-    st.session_state.studio_home = configured or tempfile.mkdtemp(prefix="agents365-studio-")
+STATUS_TEXT = {
+    "roles_verified": "All role receipts verified",
+    "queued": "Queued: a role is waiting for a worker",
+    "running": "Running: a worker held a current lease at this check",
+    "interrupted": "Interrupted: the worker lease expired",
+    "failed": "Failed: a role did not complete",
+    "blocked": "Blocked: a role could not proceed",
+    "waiting_for_evidence": "Waiting for evidence: the next role was not recorded",
+    "unverified": "Evidence missing: the role has no verified receipt",
+    "unverifiable": "Evidence could not be verified",
+    "not_observed": "No run evidence was recorded",
+}
+
+
+def private_session_root():
+    if "studio_home" not in st.session_state:
+        configured = os.environ.get("AGENTS365_STUDIO_HOME")
+        if configured:
+            Path(configured).mkdir(parents=True, exist_ok=True)
+        st.session_state.studio_home = tempfile.mkdtemp(prefix="agents365-studio-", dir=configured or None)
+    return st.session_state.studio_home
+
+
+def render_timeline(snapshot):
+    st.subheader("Run timeline")
+    st.text(STATUS_TEXT.get(snapshot["status"], "Unknown run evidence"))
+    verified = snapshot["verified_roles"]
+    count = snapshot["expected_role_count"]
+    if count is not None:
+        st.caption(f"{len(verified)} of {count} roles verified")
+    st.text("Last verified: " + CATALOG[verified[-1]] if verified else "Last verified: none")
+    if snapshot["active_role"]:
+        st.text("Current checkpoint: " + CATALOG[snapshot["active_role"]])
+    if verified:
+        with st.expander("Verified steps"):
+            for label in verified:
+                st.text(CATALOG[label])
+    st.caption("This is a snapshot of your session’s latest submission, not a background job monitor.")
+    st.button("Refresh status", key="studio_refresh_status", help="Recheck evidence without running any role.")
+
 
 with st.form("engineering_brief"):
     name = st.text_input("Project or ticket title", max_chars=100, placeholder="Invoice line-total fix")
@@ -35,25 +73,43 @@ with st.form("engineering_brief"):
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 if submitted or fixture:
     st.session_state.pop("studio_result", None)
+    st.session_state.pop("studio_job", None)
     try:
         request = sample_brief() if fixture else normalize(name, kind, goal, criteria, limits, data_class)
-        with st.spinner("Running the engineering handoffs…"):
-            st.session_state.studio_result = run_studio(st.session_state.studio_home, request, sample=fixture)
     except ValueError as exc:
         st.error(str(exc))
-    except Exception:
-        st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
+    else:
+        st.session_state.studio_job = studio_job_id(request, sample=fixture)
+        try:
+            with st.spinner("Running the engineering handoffs…"):
+                st.session_state.studio_result = run_studio(private_session_root(), request, sample=fixture)
+        except Exception:
+            st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
 
 packet = st.session_state.get("studio_result")
-if packet:
+job = st.session_state.get("studio_job")
+snapshot = None
+proof = None
+if job:
+    home = st.session_state.get("studio_home")
+    snapshot = status(home, job) if home else {
+        "status": "not_observed", "verified_roles": [], "expected_role_count": None, "active_role": None,
+    }
+    render_timeline(snapshot)
+if packet and packet["status"] == "workflow_blocked":
+    st.error("A role did not pass its evidence gate.")
+if packet and snapshot and snapshot["status"] == "roles_verified" and packet["job_id"] == job:
+    try:
+        proof = verify_packet(packet)
+    except ValueError:
+        st.error("Review packet failed the offline evidence check. Download unavailable.")
+if proof:
     st.divider()
     st.subheader("Review packet")
     st.caption(f"Job {packet['job_id'][:12]}  ·  Local only")
     labels = {"draft": "Draft", "blocked": "Blocked", "not_applicable": "Not applicable",
               "fixture_complete": "Fixture verified"}
-    if packet["status"] == "workflow_blocked":
-        st.error("A role did not pass its evidence gate.")
-    elif packet["fixture"]:
+    if packet["fixture"]:
         st.success("Fixture patch and behavior checks are ready for owner review.")
     else:
         st.warning("Planning packet ready. No code was changed and no repository tests were run.")
@@ -71,16 +127,10 @@ if packet:
         st.subheader("Verified fixture patch")
         st.code(packet["fixture"]["patch"], language="diff")
         st.dataframe(packet["fixture"]["checks"], hide_index=True)
-    if packet["status"] != "workflow_blocked":
-        try:
-            proof = verify_packet(packet)
-        except ValueError:
-            st.error("Review packet failed the offline evidence check. Download unavailable.")
-        else:
-            st.caption("Canonical packet SHA-256. Keep it separately for review.")
-            st.code(proof["packet_sha256"], language=None)
-            st.download_button("Download review packet", json.dumps(packet, indent=2),
-                               file_name="agents365-review-packet.json", mime="application/json")
+    st.caption("Canonical packet SHA-256. Keep it separately for review.")
+    st.code(proof["packet_sha256"], language=None)
+    st.download_button("Download review packet", json.dumps(packet, indent=2),
+                       file_name="agents365-review-packet.json", mime="application/json")
 else:
     with st.expander("Engineering team"):
         for label in CATALOG.values():
