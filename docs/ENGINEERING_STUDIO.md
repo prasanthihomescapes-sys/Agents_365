@@ -1,0 +1,57 @@
+# Engineering Studio: local review pilot
+
+Apply the cumulative patch to Agents_365 main
+`f15994f5185900f5debeabacfc7201913c9f51f9`. This patch **includes** the
+previous standalone coding pilot; do not apply that patch first.
+
+Launch from the checkout root with Python 3.11 or a compatible environment:
+
+```sh
+python -m pip install -r requirements.txt
+python -m streamlit run studio_app.py --server.address 127.0.0.1
+```
+
+Use the local URL printed by Streamlit. Do not serve this build on a shared
+network. Enter a title, type, desired outcome, one acceptance criterion per
+line, optional constraints, and a data classification. Do not enter secrets,
+personal data, or customer data. Restricted/uncertain briefs are refused,
+but self-classification is not automatic data-loss prevention. By default,
+files stay in a local temporary directory, not just in browser memory. Set
+`AGENTS365_STUDIO_HOME` to a dedicated private directory for deliberate
+persistence; delete that directory yourself when the drafts are no longer needed.
+
+| Role | Local output |
+|---|---|
+| Requirements analyst | Stable acceptance criterion IDs and a structured brief |
+| Delivery planner | Ordered handoffs and criterion-linked work items |
+| Solution architect | Work-type-specific design questions and boundaries |
+| UX/accessibility designer | Interaction review checklist, or explicit no-UI scope |
+| Data engineer | Data boundary and migration checklist |
+| Security/privacy reviewer | Scope and approval checklist, not a penetration test |
+| Software engineer | Verified-scope fixture patch, or a blocked implementation task |
+| Independent QA | Recorded fixture checks, or criterion-linked test plan |
+| Technical writer | Handoff and runbook checklist |
+| Reliability engineer | Operations and rollback checklist |
+| Release coordinator | Release gates and owner handoff; no authority to release |
+
+Click **Run the fictional invoice example** to exercise a fixed synthetic
+change, create a reviewable patch, and see the three behavioral checks. A
+custom brief creates a review packet and never runs code. The builder for
+custom briefs stays blocked until a real executor is explicitly authorized
+and integrated. The current roles are deterministic drafting and evidence
+workers, not LLMs executing arbitrary projects. Download the packet as JSON.
+
+Each role receives a versioned contract and a frozen plan. The coordinator
+uses the existing SQLite queue, attempt budget, and generation checks; only
+it advances the workflow. Local receipts include source/input, plan, grade
+and result digests, with links to preceding receipts. Identical submission
+reuses the same job; changed requirements create a new job. A receipt is not
+a human approval, an external attestation, or proof that a real system works.
+
+For future real work, use a separately approved repository and pinned
+snapshot, an isolated worker with task-scoped permissions, independently
+verified results, and explicit controls for every external write. No
+deployments, migrations, communications, credentials, paid model calls,
+or background improvement proposals are enabled here. Production-grade
+authentication, distributed execution, layered memory, and human-gated
+improvement promotion are not implemented by this increment.
