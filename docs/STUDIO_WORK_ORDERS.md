@@ -41,3 +41,7 @@ checkout. This manually retained digest is not a signature, user
 authentication, or permission broker. Never trust it by itself as authority to
 run code with production credentials. Push, merge, provision, change network
 rules, and deploy remain separate decisions.
+
+See [isolated candidate verification](STUDIO_VERIFICATION_RUNNER.md) for the
+separate capsule approval and fixed checks. Scope approval alone never
+authorizes the runner or releases the candidate.

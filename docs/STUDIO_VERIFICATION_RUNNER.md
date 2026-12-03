@@ -1,0 +1,63 @@
+# Isolated Studio candidate verification
+
+This handoff runs only from a validated [staged work order](STUDIO_WORK_ORDERS.md).
+It does not build a new patch, decide release policy, or authorize a release.
+
+## Who owns the gate?
+
+- The human policy owner approves what counts as acceptable evidence and the
+  exact candidate/runner policy. The deterministic coordinator enforces
+  those constraints; it does not create or waive them.
+- Parent–child relationships define delegation scope. A child gets no
+  authority beyond the parent-approved work order. The independent verifier
+  grades the candidate against a fixed profile, outside the builder's
+  decision process. A teacher/evaluator does not approve scope or release.
+- A precedent is an approved, versioned human decision with evidence, not an
+  agent's last successful run. This increment has a fixed profile policy in
+  code; it is not yet a shared policy registry or an improvement loop.
+
+## Operator workflow
+
+Use a dedicated local Linux Docker engine and a dependency-only image vetted
+by the operator. Keep the packet, approved digests, and control tool outside
+the candidate workspace. Run the trusted verifier checkout's script, not a
+copy supplied by the candidate. The worker does not receive the approved
+digests, Docker socket, Git metadata, host environment, or review packet.
+
+1. Review the scoped staged candidate. Obtain the exact full image ID
+   (`sha256:` plus 64 hex characters) of a **preloaded** trusted image.
+   The runner never pulls a tag. The image must include `/usr/bin/env` and
+   `/usr/local/bin/python`. The `studio-unit` profile additionally needs the
+   candidate's approved dependencies. Don't bake any credentials into it.
+2. Prepare a capsule and review its candidate digest, image identity, profile,
+   policy digest, and expiry:
+
+```sh
+python orchestrator/studio_verification_runner.py prepare /tmp/packet.json /tmp/order.json \
+  --repo /path/to/candidate --approved-order-digest '<trusted order digest>' \
+  --image-id 'sha256:<full local image ID>' --profile studio-unit > /tmp/capsule.json
+```
+
+3. Retain the approved capsule digest separately and invoke verification:
+
+```sh
+python orchestrator/studio_verification_runner.py run /tmp/packet.json /tmp/order.json /tmp/capsule.json \
+  --repo /path/to/candidate --approved-capsule-digest '<operator-retained digest>'
+```
+
+The `syntax` profile compiles Python sources only; it doesn't run tests.
+The `studio-unit` profile runs the fixed Studio test suite and rejects an
+empty, failed, or skipped suite. Neither profile accepts a command from the
+brief. The candidate snapshot contains only the approved staged/base Git
+blobs, mounted read-only. The runner disables container networking, drops
+capabilities, clears the program environment, and bounds CPU, memory,
+processes, time, output and scratch space. It refuses unavailable isolation
+and never falls back to executing candidate code on the host.
+
+The receipt identifies the approved capsule, candidate, snapshot and image,
+plus exit status and an output digest. It does not publish untrusted test
+output, assert correctness beyond the selected profile, or act as a signature.
+A human must still check evidence, including whether the candidate weakened
+its tests. Containers share the kernel; use a dedicated hardened worker and
+only non-sensitive commits. No credential issuance, remote Git writes, or
+deploys are performed by this command.
