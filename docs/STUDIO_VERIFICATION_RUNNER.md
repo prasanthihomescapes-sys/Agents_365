@@ -61,3 +61,20 @@ A human must still check evidence, including whether the candidate weakened
 its tests. Containers share the kernel; use a dedicated hardened worker and
 only non-sensitive commits. No credential issuance, remote Git writes, or
 deploys are performed by this command.
+
+## Positive smoke on the disposable CI worker
+
+The Studio feature branch runs a separate `Studio Docker smoke` workflow on
+an ephemeral Linux runner. The CI host preloads the public Python image by
+manifest digest and compares its local image ID with the pinned config
+digest. The verification capsules themselves cannot pull images and run
+without networking. The check uses only a disposable synthetic Git checkout.
+
+It exercises the real `boundary-smoke` profile: no inherited canary, no
+Docker socket or Git metadata mounted, loopback only, no effective
+capabilities, no privilege escalation, read-only root and candidate, and
+writeable temporary scratch. It also verifies valid syntax, refusal of a
+changed candidate under stale approval, and failure of invalid syntax.
+Receipts are uploaded for the exact CI run. These checks do not certify a
+production worker or execute the dependency-bearing `studio-unit` profile.
+The latter needs vetted Python dependencies and Git in its approved image.

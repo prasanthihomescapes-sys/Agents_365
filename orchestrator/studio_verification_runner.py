@@ -31,6 +31,19 @@ SAFE_PART = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 IMAGE = re.compile(r"sha256:[0-9a-f]{64}")
 
 PROFILES = {
+    "boundary-smoke": (
+        "import os,socket,tempfile; from pathlib import Path; "
+        "flags=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line); "
+        "assert os.getuid()==65534 and os.getgid()==65534, 'Unexpected uid/gid'; "
+        "assert int(flags['CapEff'].strip(),16)==0 and flags['NoNewPrivs'].strip()=='1', 'Unexpected privileges'; "
+        "assert {n for _,n in socket.if_nameindex()}=={'lo'}, 'Unexpected network interface'; "
+        "assert os.statvfs('/').f_flag & os.ST_RDONLY, 'Root not read-only'; "
+        "assert os.statvfs('/candidate').f_flag & os.ST_RDONLY, 'Candidate not read-only'; "
+        "assert not Path('/candidate/.git').exists() and not Path('/var/run/docker.sock').exists(), 'Control plane mounted'; "
+        "assert 'AGENTS365_SMOKE_SENTINEL' not in os.environ, 'Host canary leaked'; "
+        "p=tempfile.TemporaryFile(dir='/tmp'); p.write(b'bounded scratch'); p.close(); "
+        "print('Container boundary check passed')"
+    ),
     "syntax": (
         "from pathlib import Path; "
         "files=list(Path('/candidate').rglob('*.py')); "

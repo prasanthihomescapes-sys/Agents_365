@@ -145,6 +145,16 @@ class VerificationRunnerTests(unittest.TestCase):
         self.assertNotIn("--privileged", args)
         self.assertTrue(args[-1].startswith("import sys,unittest;"))
 
+    def test_boundary_probe_is_fixed_and_credential_free(self):
+        args = docker_args(Path("/tmp/sample/snapshot"), IMAGE, "test-name", "boundary-smoke")
+        source = args[-1]
+        compile(source, "<fixed boundary smoke>", "exec")
+        for marker in ("AGENTS365_SMOKE_SENTINEL", "NoNewPrivs", "socket.if_nameindex",
+                       "/var/run/docker.sock", "ST_RDONLY"):
+            self.assertIn(marker, source)
+        self.assertIn("-i", args)
+        self.assertNotIn("-e", args)
+
     def test_failed_test_is_never_a_pass(self):
         order, capsule, digest = self.order_and_capsule("studio-unit")
         backend = Mock()
