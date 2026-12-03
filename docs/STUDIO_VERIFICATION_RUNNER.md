@@ -77,7 +77,7 @@ writeable temporary scratch. It also verifies valid syntax, refusal of a
 changed candidate under stale approval, and failure of invalid syntax.
 Receipts are uploaded for the exact CI run. These checks do not certify a production worker. A separate CI job executes
 the dependency-bearing `studio-unit` profile against the exact feature-branch
-snapshot plus a synthetic staged marker. It requires the five named Studio
+snapshot plus a synthetic staged marker. It requires the six named Studio
 test modules and rejects an empty module, skips, failures, or a total below
 the minimum in the versioned profile.
 
@@ -90,3 +90,5 @@ the source commit, image identity, lock hash, recipe hash and capsule
 identity. The observed image ID is pinned per run; repeat builds are not
 claimed to have byte-for-byte identical image IDs. This is not a release
 approval and does not execute the rest of the repository's suite in Docker.
+
+The version-3 profile includes the [shared-gate shadow and audit tests](STUDIO_SHARED_GATES.md).
