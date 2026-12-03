@@ -104,3 +104,4 @@ manifest and exercises explicit missing, stale and audit-failure denials.
 
 The version-8 profile adds [review memory isolation](STUDIO_REVIEW_HANDOFF.md#three-memory-layers).
 The version-9 profile also tests [simulated capability expiry and replay](STUDIO_SIMULATED_CAPABILITY.md).
+The version-10 profile also exercises [prospective grading and human gates](STUDIO_EVAL_GATE.md).

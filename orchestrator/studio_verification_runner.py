@@ -19,7 +19,7 @@ from core import fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 from studio_work_order import WorkOrderError, check, git, is_oid
 
-POLICY = "studio-local-verification-v9"
+POLICY = "studio-local-verification-v10"
 MAX_SECONDS = 120
 MAX_OUTPUT = 256 * 1024
 MAX_FILE = 2 * 1024 * 1024
@@ -34,9 +34,9 @@ STUDIO_TESTS = (
     "test_coding_pilot.py", "test_engineering_studio.py", "test_studio_packet_verify.py",
     "test_studio_work_order.py", "test_studio_verification_runner.py", "test_studio_shared_gates.py", "test_studio_review_handoff.py",
     "test_studio_builder_handoff.py", "test_studio_builder_context.py", "test_studio_memory.py",
-    "test_studio_simulated_capability.py",
+    "test_studio_simulated_capability.py", "test_studio_eval_gate.py",
 )
-MIN_STUDIO_TESTS = 107
+MIN_STUDIO_TESTS = 117
 
 PROFILES = {
     "boundary-smoke": (
