@@ -17,6 +17,10 @@ Personal and business domain databases are separate. Source authorization, true 
 
 The [original meeting MVP](meeting-to-action/README.md) is retained for compatibility, not a separate managed agent in v0.4.
 
+## Local Studio workbench
+
+[Choose an engineering review or a fictional meeting follow-up in one screen](docs/STUDIO_WORKBENCH.md). Both outputs stay in human review.
+
 ## Portfolio: LangGraph workflow + LangSmith evaluation
 
 [Run the reproducible portfolio case study](docs/PORTFOLIO_LANGGRAPH_LANGSMITH.md): a real LangGraph meeting workflow, bounded retries, source checks, and LangSmith SDK regression evaluation without uploading any data.

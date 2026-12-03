@@ -12,10 +12,42 @@ from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_packet_verify import verify_packet
 from studio_run_status import status
+from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
-st.title("Engineering Studio")
-st.caption("Agents_365  /  Local pilot")
+st.title("Agents_365 Studio")
+st.caption("Local workbench")
+workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up"),
+                    horizontal=True, key="studio_workflow")
+
+if workflow == "Meeting follow-up":
+    st.subheader("Meeting follow-up")
+    st.info("Try a fictional meeting. The workflow checks source evidence and prepares drafts. It never sends email.")
+    with st.expander("View the fictional transcript"):
+        st.text(GOLDEN_TRANSCRIPT)
+    if st.button("Draft meeting follow-up", type="primary", key="studio_meeting_run"):
+        st.session_state.pop("studio_meeting_result", None)
+        try:
+            with st.spinner("Checking the transcript and preparing drafts…"):
+                st.session_state.studio_meeting_result = meeting_demo()
+        except Exception:
+            st.error("The meeting draft could not be verified. Nothing was sent.")
+    meeting_result = st.session_state.get("studio_meeting_result")
+    if meeting_result:
+        st.success("Drafts ready for human review. Nothing was sent.")
+        for column, (kind, label) in zip(st.columns(3),
+                                         (("decision", "Decisions"), ("action", "Actions"), ("question", "Questions"))):
+            column.metric(label, meeting_result["counts"][kind])
+        minutes, email = st.tabs(("Draft minutes", "Draft email"))
+        with minutes:
+            st.markdown(meeting_result["minutes"])
+            st.download_button("Download draft minutes", meeting_result["minutes"], file_name="meeting-minutes.md")
+        with email:
+            st.code(meeting_result["email"], language=None)
+            st.download_button("Download draft email", meeting_result["email"], file_name="meeting-follow-up.txt")
+    st.stop()
+
+st.subheader("Engineering Studio")
 st.markdown("Describe the work once. Get an engineering plan, role-by-role deliverables, and a review packet.")
 st.info("Use fictional or non-sensitive information only. This pilot cannot push code, spend money, or release software.")
 
@@ -60,6 +92,8 @@ def render_timeline(snapshot):
     st.button("Refresh status", key="studio_refresh_status", help="Recheck evidence without running any role.")
 
 
+graph_mode = st.checkbox("Use LangGraph role routing", help="Uses the same evidence and approval rules.")
+
 with st.form("engineering_brief"):
     name = st.text_input("Project or ticket title", max_chars=100, placeholder="Invoice line-total fix")
     kind = st.selectbox("Type of work", WORK_TYPES)
@@ -82,7 +116,9 @@ if submitted or fixture:
         st.session_state.studio_job = studio_job_id(request, sample=fixture)
         try:
             with st.spinner("Running the engineering handoffs…"):
-                st.session_state.studio_result = run_studio(private_session_root(), request, sample=fixture)
+                st.session_state.studio_result = run_studio(
+                    private_session_root(), request, sample=fixture, langgraph=graph_mode)
+                st.session_state.studio_run_engine = "LangGraph" if graph_mode else "Deterministic"
         except Exception:
             st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
 
@@ -106,7 +142,7 @@ if packet and snapshot and snapshot["status"] == "roles_verified" and packet["jo
 if proof:
     st.divider()
     st.subheader("Review packet")
-    st.caption(f"Job {packet['job_id'][:12]}  ·  Local only")
+    st.caption(f"Job {packet['job_id'][:12]}  ·  {st.session_state.get('studio_run_engine', 'Deterministic')} routing  ·  Local only")
     labels = {"draft": "Draft", "blocked": "Blocked", "not_applicable": "Not applicable",
               "fixture_complete": "Fixture verified"}
     if packet["fixture"]:
