@@ -17,6 +17,10 @@ Personal and business domain databases are separate. Source authorization, true 
 
 The [original meeting MVP](meeting-to-action/README.md) is retained for compatibility, not a separate managed agent in v0.4.
 
+## Portfolio: LangGraph workflow + LangSmith evaluation
+
+[Run the reproducible portfolio case study](docs/PORTFOLIO_LANGGRAPH_LANGSMITH.md): a real LangGraph meeting workflow, bounded retries, source checks, and LangSmith SDK regression evaluation without uploading any data.
+
 ## Job demo: LangGraph + LangChain Core (candidate)
 The executive workflow uses LangChain LCEL for prompts, transport and structured JSON, and LangGraph for state, evidence verification and bounded conditional retries. Public fixture uses deterministic transport; live local Ollama requires separate validation. See [job demo guide](docs/JOB_DEMO.md). Candidate not released until CI and review pass.
 

@@ -88,10 +88,10 @@ def draft(state: State):
     return {'minutes':'\n'.join(minutes),'email':'\n'.join(email)}
 
 
-def build_graph():
+def build_graph(*, extract_node=extract):
     from langgraph.graph import StateGraph, START, END
     graph=StateGraph(State)
-    graph.add_node('extract',extract)
+    graph.add_node('extract',extract_node)
     graph.add_node('verify',verify)
     graph.add_node('draft',draft)
     graph.add_edge(START,'extract')

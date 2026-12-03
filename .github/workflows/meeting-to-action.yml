@@ -24,3 +24,17 @@ jobs:
       - run: python -c "import langgraph, streamlit"
       - run: python -m unittest discover -s tests -v
       - run: python agent.py --demo
+      - name: LangGraph + LangSmith synthetic evaluation (no upload)
+        env:
+          LANGSMITH_TRACING: "true"
+          LANGCHAIN_TRACING_V2: "true"
+        run: |
+          set -o pipefail
+          python portfolio_eval.py | tee "$RUNNER_TEMP/agents365-portfolio-eval.json"
+      - name: Upload redacted evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: agents365-portfolio-eval-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agents365-portfolio-eval.json
+          if-no-files-found: error
