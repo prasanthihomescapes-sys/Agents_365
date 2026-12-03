@@ -54,6 +54,26 @@ trace IDs are not hosted links. Review only the artifact whose workflow head
 matches the candidate. This is a fixed regression suite, not a claim of semantic
 accuracy on real meetings or performance of a live model.
 
+## Engineering Studio LangGraph pilot
+
+```sh
+python orchestrator/studio_langgraph.py --sample
+```
+
+This runs the actual Studio fixture through its role nodes, including the
+builder and independent verification roles. It writes real receipts into a
+disposable local SQLite ledger. Each next role requires a verified seal from
+the previous role; an unsealed result routes to stop. The graph's internal
+state tracks only routing progress. Existing SQLite transactions and verified
+receipts, not an in-memory checkpoint, own durable state. Matching inputs
+can replay those receipts without executing sealed work again.
+
+The CLI is an opt-in pilot, not a replacement for the default Studio screen
+or the pre-existing offline Docker profile. The same Python entry point
+accepts `langgraph=True` in `run_studio`. Standard Orchestrator CI runs the
+graph tests with no hosted traces. The original Meeting-to-Action LangSmith
+suite continues to run separately.
+
 ## How to explain it in an interview
 
 - LangGraph implements explicit state transitions and bounded retries; the
@@ -63,8 +83,8 @@ accuracy on real meetings or performance of a live model.
   To add a model later, compare versions on a held-out synthetic dataset rather
   than weakening provenance checks.
 - This milestone does not deploy to LangSmith or Render, does not send cloud
-  telemetry, and does not yet move Engineering Studio's role coordination
-  into LangGraph. It proves the meeting workflow and evaluation integration.
+  telemetry. The opt-in Studio pilot and the meeting workflow prove separate
+  paths; the original Studio default remains available.
 
 References: [LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/graph-api),
 [LangSmith evaluation types](https://docs.langchain.com/langsmith/evaluation-types).

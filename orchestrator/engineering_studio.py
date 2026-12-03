@@ -76,11 +76,13 @@ def evidence(control, role, task, payload, version):
     }
 
 
-def run_studio(root, request, *, sample=False, version=VERSION):
+def run_studio(root, request, *, sample=False, version=VERSION, langgraph=False):
     """Ingest only validated text. Restricted briefs and unofficial fixture claims fail closed."""
     validate(request, INTAKE)
     if type(sample) is not bool or (sample and request != FIXTURE):
         raise ValueError("Only the built-in brief may request synthetic code execution.")
+    if type(langgraph) is not bool:
+        raise ValueError("Workflow selection must be a boolean.")
     if version not in ROLE_SETS:
         raise ValueError("Unknown Studio role roster.")
     job = fingerprint([version, request, sample])
@@ -88,12 +90,12 @@ def run_studio(root, request, *, sample=False, version=VERSION):
     with _LOCK:
         control = Orchestrator(directory / "studio.sqlite", "engineering-studio", studio_registry(version))
         try:
-            return drive(control, directory, job, request, sample, version)
+            return drive(control, directory, job, request, sample, version, langgraph=langgraph)
         finally:
             control.db.close()
 
 
-def drive(control, directory, job, request, sample, version):
+def drive(control, directory, job, request, sample, version, *, langgraph=False):
     control.db.executescript("""
     CREATE TABLE IF NOT EXISTS studio_receipts (
         role TEXT PRIMARY KEY, task_id INTEGER UNIQUE NOT NULL REFERENCES tasks(id),
@@ -105,42 +107,67 @@ def drive(control, directory, job, request, sample, version):
     BEGIN SELECT RAISE(ABORT,'immutable studio receipt'); END;
     """)
     fixture, fixture_digest, previous, results = None, None, [], []
-    for role in ROLE_SETS[version]:
+    roles = ROLE_SETS[version]
+
+    def advance(active, role):
+        nonlocal fixture, fixture_digest
+        if len(previous) >= len(roles) or role != roles[len(previous)]:
+            raise RuntimeError("Unexpected Studio role order.")
         if role == "build" and sample:
             fixture = run_fixture(directory / "coding-fixture.sqlite")
             fixture_digest = fingerprint(fixture)
         payload = {"job": job, "request": request, "sample": sample, "fixture_digest": fixture_digest,
                    "previous": previous.copy()}
-        existing = control.db.execute("SELECT * FROM studio_receipts WHERE role=?", (role,)).fetchone()
+        existing = active.db.execute("SELECT * FROM studio_receipts WHERE role=?", (role,)).fetchone()
         if existing:
-            sealed = evidence(control, role, control.get(existing["task_id"]), payload, version)
+            sealed = evidence(active, role, active.get(existing["task_id"]), payload, version)
             if fingerprint(sealed) != existing["digest"] or encode(sealed) != existing["receipt"]:
                 raise RuntimeError("Sealed role evidence changed.")
             digest = existing["digest"]
         else:
-            task_id = control.submit(f"studio.{role}", payload, f"{job}:{role}")
-            if control.db.execute("SELECT 1 FROM tasks WHERE id != ? AND status IN ('running','queued')",
+            task_id = active.submit(f"studio.{role}", payload, f"{job}:{role}")
+            if active.db.execute("SELECT 1 FROM tasks WHERE id != ? AND status IN ('running','queued')",
                                   (task_id,)).fetchone():
                 raise RuntimeError("Unexpected pending task in this job.")
             for _ in range(2):
-                state = control.get(task_id)["status"]
+                state = active.get(task_id)["status"]
                 if state not in ("queued", "running"):
                     break
-                if control.run_one() != task_id:
+                if active.run_one() != task_id:
                     break
-            task = control.get(task_id)
+            task = active.get(task_id)
             if task["status"] != "review":
-                return dict(job_id=job, status="workflow_blocked", phase=role, request=request,
-                            roles=results, fixture=None, release_authorized=False,
-                            approval_gates=list(GATES))
-            with control.tx():
-                sealed = evidence(control, role, control.get(task_id), payload, version)
+                return False
+            with active.tx():
+                sealed = evidence(active, role, active.get(task_id), payload, version)
                 digest = fingerprint(sealed)
-                control.db.execute("INSERT INTO studio_receipts VALUES (?,?,?,?)",
+                active.db.execute("INSERT INTO studio_receipts VALUES (?,?,?,?)",
                                    (role, task_id, digest, encode(sealed)))
-                control.event("studio_role_sealed", task=task_id, role=role, receipt_sha256=digest)
+                active.event("studio_role_sealed", task=task_id, role=role, receipt_sha256=digest)
         previous.append(digest)
         results.append({"name": CATALOG[role], "receipt_sha256": digest, "evidence": sealed})
+        return True
+
+    if langgraph:
+        from studio_langgraph import run_roles
+
+        def graph_step(role):
+            # LangGraph may invoke a node on a worker thread. The SQLite
+            # connection is opened and closed in that node's own thread.
+            local = Orchestrator(directory / "studio.sqlite", "engineering-studio", studio_registry(version))
+            try:
+                return advance(local, role)
+            finally:
+                local.db.close()
+
+        phase = run_roles(roles, graph_step)
+    else:
+        phase = next((role for role in roles if not advance(control, role)), None)
+    if phase is not None:
+        return dict(job_id=job, status="workflow_blocked", phase=phase, request=request,
+                    roles=results, fixture=None, release_authorized=False, approval_gates=list(GATES))
+    if len(results) != len(roles):
+        raise RuntimeError("Studio workflow completed without a sealed role sequence.")
     return dict(
         job_id=job, status="fixture_ready_for_owner_review" if sample else "planning_ready_for_owner_review",
         request=request, roles=results, fixture=fixture, fixture_digest=fixture_digest,
