@@ -19,7 +19,7 @@ from core import fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 from studio_work_order import WorkOrderError, check, git, is_oid
 
-POLICY = "studio-local-verification-v1"
+POLICY = "studio-local-verification-v2"
 MAX_SECONDS = 120
 MAX_OUTPUT = 256 * 1024
 MAX_FILE = 2 * 1024 * 1024
@@ -29,6 +29,12 @@ DOCKER_SOCKET = Path("/var/run/docker.sock")
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 SAFE_PART = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 IMAGE = re.compile(r"sha256:[0-9a-f]{64}")
+
+STUDIO_TESTS = (
+    "test_coding_pilot.py", "test_engineering_studio.py", "test_studio_packet_verify.py",
+    "test_studio_work_order.py", "test_studio_verification_runner.py",
+)
+MIN_STUDIO_TESTS = 45
 
 PROFILES = {
     "boundary-smoke": (
@@ -53,9 +59,12 @@ PROFILES = {
     ),
     "studio-unit": (
         "import sys,unittest; sys.path.insert(0,'/candidate/orchestrator'); "
-        "suite=unittest.defaultTestLoader.discover('/candidate/orchestrator/tests',pattern='test_studio_*.py'); "
-        "result=unittest.TextTestRunner(verbosity=1).run(suite); "
-        "sys.exit(0 if result.testsRun and result.wasSuccessful() and not result.skipped else 1)"
+        "suites=[unittest.TestLoader().discover('/candidate/orchestrator/tests',pattern=name) "
+        f"for name in {STUDIO_TESTS!r}]; "
+        "assert all(s.countTestCases() for s in suites), 'A required Studio module has no tests'; "
+        "result=unittest.TextTestRunner(verbosity=1).run(unittest.TestSuite(suites)); "
+        f"sys.exit(0 if result.testsRun >= {MIN_STUDIO_TESTS} "
+        "and result.wasSuccessful() and not result.skipped else 1)"
     ),
 }
 FLAGS = (
@@ -65,7 +74,12 @@ FLAGS = (
     "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777",
 )
 BOOT = ("--entrypoint=/usr/bin/env", "--workdir=/candidate")
-WORKER = ("-i", f"PATH={SYSTEM_PATH}", "HOME=/tmp", "TMPDIR=/tmp", "/usr/local/bin/python", "-I", "-B", "-c")
+WORKER = (
+    "-i", f"PATH={SYSTEM_PATH}", "HOME=/tmp", "TMPDIR=/tmp",
+    "OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1", "MKL_NUM_THREADS=1",
+    "NUMEXPR_MAX_THREADS=1", "ARROW_NUM_THREADS=1",
+    "/usr/local/bin/python", "-I", "-B", "-c",
+)
 
 
 class RunnerError(ValueError):

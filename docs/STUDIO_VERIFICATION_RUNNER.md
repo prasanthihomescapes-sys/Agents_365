@@ -75,6 +75,18 @@ Docker socket or Git metadata mounted, loopback only, no effective
 capabilities, no privilege escalation, read-only root and candidate, and
 writeable temporary scratch. It also verifies valid syntax, refusal of a
 changed candidate under stale approval, and failure of invalid syntax.
-Receipts are uploaded for the exact CI run. These checks do not certify a
-production worker or execute the dependency-bearing `studio-unit` profile.
-The latter needs vetted Python dependencies and Git in its approved image.
+Receipts are uploaded for the exact CI run. These checks do not certify a production worker. A separate CI job executes
+the dependency-bearing `studio-unit` profile against the exact feature-branch
+snapshot plus a synthetic staged marker. It requires the five named Studio
+test modules and rejects an empty module, skips, failures, or a total below
+the minimum in the versioned profile.
+
+The CI host downloads the Debian-based official Python base by immutable
+manifest digest and checks the config ID. It verifies the hashes of every
+wheel in the Linux amd64 / Python 3.11 lock before staging a wheelhouse. The
+image builds without network access in build steps, and the test capsule
+runs with networking disabled and no worker credentials. The receipt binds
+the source commit, image identity, lock hash, recipe hash and capsule
+identity. The observed image ID is pinned per run; repeat builds are not
+claimed to have byte-for-byte identical image IDs. This is not a release
+approval and does not execute the rest of the repository's suite in Docker.

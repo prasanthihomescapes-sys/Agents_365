@@ -145,6 +145,16 @@ class VerificationRunnerTests(unittest.TestCase):
         self.assertNotIn("--privileged", args)
         self.assertTrue(args[-1].startswith("import sys,unittest;"))
 
+    def test_full_studio_profile_names_all_required_modules(self):
+        args = docker_args(Path("/tmp/sample/snapshot"), IMAGE, "test-name", "studio-unit")
+        code = args[-1]
+        compile(code, "<fixed Studio profile>", "exec")
+        for module in ("test_coding_pilot.py", "test_engineering_studio.py", "test_studio_packet_verify.py",
+                       "test_studio_work_order.py", "test_studio_verification_runner.py"):
+            self.assertIn(module, code)
+        self.assertIn("not result.skipped", code)
+        self.assertIn("s.countTestCases()", code)
+
     def test_boundary_probe_is_fixed_and_credential_free(self):
         args = docker_args(Path("/tmp/sample/snapshot"), IMAGE, "test-name", "boundary-smoke")
         source = args[-1]
