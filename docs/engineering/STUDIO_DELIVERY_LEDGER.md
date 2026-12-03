@@ -15,7 +15,7 @@ remain separate from CI success.
 | Review memory and state isolation | [Studio memory boundaries](../STUDIO_REVIEW_HANDOFF.md) | One-use expiring scratch, scoped audit history and separately pinned precedent references. No live catalog or authority |
 | Scoped mock capabilities | [Simulated capability broker](../STUDIO_SIMULATED_CAPABILITY.md) | Short-lived exact-task permits, bounded retries and atomic append-only receipts. No live credentials or external effects |
 | Regression, drift and governed learning | [Prospective evaluation gate](../STUDIO_EVAL_GATE.md) | Fixed weights, holdout comparisons and separate synthetic owner approvals. No real suggestion or promotion |
-| Next integration boundary | End-to-end self-build | Open: prove one non-sensitive Studio task and produce a review-ready handoff with exact CI and remaining release blockers |
+| End-to-end self-build | [Review-ready handoff and evidence pointers](../STUDIO_DOGFOOD_HANDOFF.md) | Review-summary draft, five isolated behavior cases, full suite, simulated retry, exact replay, and audit history. Live authorization remains blocked |
 
 Track verified outcomes and commit/CI references here when making meaningful
 changes. Do not put raw prompts, private details or secrets in this ledger.

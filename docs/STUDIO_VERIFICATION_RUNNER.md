@@ -77,7 +77,7 @@ writeable temporary scratch. It also verifies valid syntax, refusal of a
 changed candidate under stale approval, and failure of invalid syntax.
 Receipts are uploaded for the exact CI run. These checks do not certify a production worker. A separate CI job executes
 the dependency-bearing `studio-unit` profile against the exact feature-branch
-snapshot plus a synthetic staged marker. It requires all Studio
+snapshot plus a disposable staged review-summary helper. It requires all Studio
 test modules and rejects an empty module, skips, failures, or a total below
 the minimum in the versioned profile.
 
@@ -105,3 +105,4 @@ manifest and exercises explicit missing, stale and audit-failure denials.
 The version-8 profile adds [review memory isolation](STUDIO_REVIEW_HANDOFF.md#three-memory-layers).
 The version-9 profile also tests [simulated capability expiry and replay](STUDIO_SIMULATED_CAPABILITY.md).
 The version-10 profile also exercises [prospective grading and human gates](STUDIO_EVAL_GATE.md).
+The version-11 profile verifies the [end-to-end self-build fixture](STUDIO_DOGFOOD_HANDOFF.md) with a dedicated five-case capsule and the full Studio suite.

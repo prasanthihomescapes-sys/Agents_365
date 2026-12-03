@@ -1,5 +1,6 @@
-"""Run the fixed Studio test profile against a real Agents_365 snapshot in Docker."""
+"""Run an end-to-end Studio self-build and fixed checks against an isolated snapshot."""
 import argparse
+import difflib
 import hashlib
 import json
 import subprocess
@@ -14,12 +15,28 @@ from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
 from studio_builder_handoff import prepare_builder, stage_builder_patch
+from studio_memory import MemoryBlocked, approved_knowledge, review_history
 from studio_review_handoff import review_handoff
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, policy_document
-from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare
+from studio_simulated_capability import CapabilityBlocked, issue, simulate
+from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare, run
 from studio_work_order import REPOSITORY, draft
 
-PATH = "orchestrator/studio_ci_review_marker.py"
+PATH = "orchestrator/studio_ci_evidence_summary.py"
+# A coding-assistant-supplied draft. Only staged in the disposable checkout.
+DRAFT = '''"""Summarize independent gate outcomes for a local review."""
+
+GATES = ("input", "tool", "output", "policy")
+
+
+def summarize(verified):
+    if (type(verified) is not tuple or any(type(gate) is not str or gate not in GATES for gate in verified)
+            or len(set(verified)) != len(verified)):
+        return {"state": "blocked_invalid_evidence", "missing": [], "release_authorized": False}
+    missing = [gate for gate in GATES if gate not in verified]
+    return {"state": "blocked_missing_evidence" if missing else "ready_for_review",
+            "missing": missing, "release_authorized": False}
+'''
 
 
 def git(repo, *args):
@@ -38,15 +55,17 @@ def verify(image_id, base_image, base_id):
         git(ROOT, "clone", "--quiet", "--local", "--no-hardlinks", str(ROOT), str(repo))
         git(repo, "checkout", "--quiet", "--detach", head)
         git(repo, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
-        brief = normalize("Verify the Studio source and test suite", "Maintenance",
-                          "Run the approved dependency-bearing suite without networking.",
-                          "Run all five Studio test modules\nNo empty, skipped, or failed tests\nStage only the synthetic marker")
+        brief = normalize("Summarize Studio review evidence", "Maintenance",
+                          "Declare missing or invalid gate evidence without granting release authority.",
+                          "Stage only the review-summary helper\nVerify five fixed behavior cases in Docker"
+                          "\nRun all required Studio modules offline\nReplay without duplicate effects")
         packet = run_studio(root / "planning", brief)
         work = draft(repo, packet, fingerprint(packet), [PATH], 900)
         approved = work["work_order_sha256"]
         child = prepare_builder(repo, packet, work["work_order"], approved, [PATH])
-        patch = (f"diff --git a/{PATH} b/{PATH}\nnew file mode 100644\n--- /dev/null\n+++ b/{PATH}\n"
-                 '@@ -0,0 +1 @@\n+"""Synthetic CI marker; never published or imported."""\n').encode()
+        delta = "".join(difflib.unified_diff([], DRAFT.splitlines(keepends=True),
+                                           fromfile="/dev/null", tofile=f"b/{PATH}"))
+        patch = (f"diff --git a/{PATH} b/{PATH}\nnew file mode 100644\n" + delta).encode()
         builder_args = (repo, root / "builder-jobs", packet, work["work_order"], approved,
                         child["contract"], child["contract_sha256"], patch)
         staged = stage_builder_patch(*builder_args)
@@ -65,25 +84,73 @@ def verify(image_id, base_image, base_id):
         capsule = prepare(repo, packet, work["work_order"], approved, image_id, "studio-unit")
         if capsule["capsule"]["candidate_sha256"] != staged["receipt"]["candidate_sha256"]:
             raise RuntimeError("The verification capsule does not bind the staged builder artifact.")
+        task_rules = prepare(repo, packet, work["work_order"], approved, image_id, "studio-dogfood")
+        behavior = run(repo, packet, work["work_order"], task_rules["capsule"], task_rules["capsule_sha256"])
+        if (behavior["status"] != "verification_passed" or behavior["exit_code"] != 0
+                or behavior["profile"] != "studio-dogfood" or behavior["capsule_sha256"] != task_rules["capsule_sha256"]
+                or behavior["candidate_sha256"] != capsule["capsule"]["candidate_sha256"]
+                or behavior["release_authorized"] is not False):
+            raise RuntimeError("The five isolated dogfood checks did not pass for the approved candidate.")
         ledger = AuditLedger(root / "review-audit.sqlite")
         try:
+            capability_args = (repo, packet, work["work_order"], approved)
+            try:
+                simulate(*capability_args, None, None, ledger)
+            except CapabilityBlocked as exc:
+                missing_capability = exc.outcome()
+                if missing_capability["missing_evidence"] != ["permit"] or missing_capability["authorized"]:
+                    raise RuntimeError("Missing capability was not declared without authorization.") from None
+            else:
+                raise RuntimeError("Missing capability was accepted.")
+            attempts = []
+            for attempt in (1, 2):
+                permit = issue(*capability_args, scenario="retry_once", attempt=attempt)
+                cap_args = (*capability_args, permit["permit"], permit["permit_sha256"], ledger)
+                attempts.append(simulate(*cap_args))
+            attempt_replay = simulate(*cap_args)
+            if ([item["status"] for item in attempts] != ["retryable_no_effect", "simulation_completed"]
+                    or attempts[0]["action_id"] != attempts[1]["action_id"]
+                    or attempts[0]["request_id"] == attempts[1]["request_id"]
+                    or any(item["external_effect"] or item["authorized"] for item in attempts)
+                    or attempt_replay != {**attempts[1], "replayed": True}):
+                raise RuntimeError("Capability retry or exact replay did not reconcile.")
             args = (repo, packet, work["work_order"], capsule["capsule"], capsule["capsule_sha256"],
                     fingerprint(policy_document(BOUND_POLICY_VERSION)), ledger)
             handoff = review_handoff(*args)
             replay = review_handoff(*args)
-            audit_proof = ledger.verify(handoff["audit"]["audit_chain_sha256"])
+            audit = handoff["audit"]
+            audit_proof = ledger.verify(audit["audit_chain_sha256"])
+            refs = {key: audit["receipt"][key]
+                    for key in ("request_id", "subject_sha256", "candidate_sha256", "capsule_sha256")}
+            history = review_history(ledger, **refs, trusted_audit_tail=audit["audit_chain_sha256"],
+                                     now=audit["audit_recorded_at"])
+            try:
+                approved_knowledge(None, trusted_owner_digest=None, scope_sha256=refs["candidate_sha256"],
+                                   verified_evidence_sha256=history["receipt_sha256"], now=audit["audit_recorded_at"])
+            except MemoryBlocked as exc:
+                if exc.missing_evidence != ("trusted_owner_digest",):
+                    raise RuntimeError("Missing owner knowledge pin was not declared.") from None
+            else:
+                raise RuntimeError("Unapproved knowledge was accepted.")
         finally:
             ledger.close()
         if (replay["reused_recorded_verification"] is not True or replay["audit"] != handoff["audit"]
-                or audit_proof["records"] != 1 or handoff["authorized"] is not False
+                or audit_proof["records"] != 3 or handoff["authorized"] is not False
                 or handoff["release_authorized"] is not False):
             raise RuntimeError("Review replay or human authorization boundary did not hold.")
         if handoff["status"] == "ready_for_owner_review":
             checks = handoff["audit"]["receipt"]["checks"]
-            if [entry["passed"] for entry in checks] != [True, True, True, False]:
+            if ([entry["passed"] for entry in checks] != [True, True, True, False]
+                    or handoff["verification"]["snapshot_sha256"] != behavior["snapshot_sha256"]
+                    or checks[-1]["missing_evidence"] != ["owner_approved_precedent"]):
                 raise RuntimeError("Bound technical checks or independent human gate did not match.")
         return {
-            "source_commit": head, "synthetic_staged_path": PATH,
+            "source_commit": head, "synthetic_staged_path": PATH, "draft_source": "coding_assistant_fixture",
+            "planning_packet_sha256": fingerprint(packet), "work_order_sha256": approved,
+            "isolated_behavior_check": behavior, "fixed_behavior_cases": 5,
+            "simulated_capability_attempts": attempts, "capability_replayed_without_repeating": True,
+            "missing_capability_check": missing_capability, "verified_history": history,
+            "owner_approved_knowledge_missing": True,
             "base_image": base_image, "base_image_id": base_id,
             "dependency_lock_sha256": sha(ROOT / "scripts/studio-ci/requirements.lock"),
             "image_recipe_sha256": sha(ROOT / "scripts/studio-ci/Dockerfile"),
@@ -111,7 +178,8 @@ def main():
         print("Isolated Studio suite did not pass; output digest is in the receipt.", file=sys.stderr)
         return 1
     print(f"Offline Studio suite passed: {len(STUDIO_TESTS)} required modules, at least {MIN_STUDIO_TESTS} tests.")
-    print("Narrow builder draft staged in a disposable checkout; exact replay did not restage.")
+    print("Five fixed self-build behavior checks passed in Docker on the disposable draft.")
+    print("Scoped simulated retries reconciled; replay repeated neither staging, simulation, nor review.")
     print("Bound review verified technical evidence and replay; human policy approval remained required.")
     return 0
 

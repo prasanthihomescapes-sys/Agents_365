@@ -155,6 +155,16 @@ class VerificationRunnerTests(unittest.TestCase):
         self.assertIn("not result.skipped", code)
         self.assertIn("s.countTestCases()", code)
 
+    def test_dogfood_uses_a_fixed_offline_profile_with_negative_cases(self):
+        args = docker_args(Path("/tmp/sample/snapshot"), IMAGE, "test-name", "studio-dogfood")
+        code = args[-1]
+        compile(code, "<fixed dogfood profile>", "exec")
+        self.assertIn("--network=none", args)
+        self.assertIn("/candidate/orchestrator/studio_ci_evidence_summary.py", code)
+        self.assertIn("blocked_missing_evidence", code)
+        self.assertIn("blocked_invalid_evidence", code)
+        self.assertIn("'release_authorized':False", code)
+
     def test_boundary_probe_is_fixed_and_credential_free(self):
         args = docker_args(Path("/tmp/sample/snapshot"), IMAGE, "test-name", "boundary-smoke")
         source = args[-1]

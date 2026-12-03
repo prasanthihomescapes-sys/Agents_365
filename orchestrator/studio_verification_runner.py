@@ -19,7 +19,7 @@ from core import fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 from studio_work_order import WorkOrderError, check, git, is_oid
 
-POLICY = "studio-local-verification-v10"
+POLICY = "studio-local-verification-v11"
 MAX_SECONDS = 120
 MAX_OUTPUT = 256 * 1024
 MAX_FILE = 2 * 1024 * 1024
@@ -58,6 +58,21 @@ PROFILES = {
         "assert files, 'No Python sources to check'; "
         "[compile(p.read_bytes(),str(p),'exec') for p in files]; "
         "print(f'Compiled {len(files)} Python files')"
+    ),
+    "studio-dogfood": (
+        "from runpy import run_path; "
+        "summary=run_path('/candidate/orchestrator/studio_ci_evidence_summary.py')['summarize']; "
+        "all_gates=('input','tool','output','policy'); "
+        "assert summary(all_gates)=={'state':'ready_for_review','missing':[],'release_authorized':False}; "
+        "assert summary(('input','tool','output'))=={'state':'blocked_missing_evidence',"
+        "'missing':['policy'],'release_authorized':False}; "
+        "assert summary(())=={'state':'blocked_missing_evidence','missing':list(all_gates),"
+        "'release_authorized':False}; "
+        "assert summary(('input','unverified'))=={'state':'blocked_invalid_evidence','missing':[],"
+        "'release_authorized':False}; "
+        "assert summary(('input','input'))=={'state':'blocked_invalid_evidence','missing':[],"
+        "'release_authorized':False}; "
+        "print('Dogfood review summary passed all five fixed cases')"
     ),
     "studio-unit": (
         "import sys,unittest; sys.path.insert(0,'/candidate/orchestrator'); "
