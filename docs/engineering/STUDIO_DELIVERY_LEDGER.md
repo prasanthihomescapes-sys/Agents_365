@@ -24,3 +24,8 @@ The repository is also the first application in the
 [application release proof](../STUDIO_APPLICATION_RELEASE.md). The v12
 offline control requires seven application-scoped review checks and reports
 eight live production gates as missing. No production deployment is authorized.
+
+The v13 profile records an [isolated rollback rehearsal](../STUDIO_ROLLBACK_REHEARSAL.md)
+for the verified Agents_365 snapshot. Both cases recover the same synthetic
+baseline. The post-acceptance case holds for reconciliation, and no live
+release gate is filled by fixture evidence.

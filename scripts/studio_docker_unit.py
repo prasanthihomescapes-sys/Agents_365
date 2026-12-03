@@ -18,6 +18,7 @@ from studio_application_gate import ApplicationBlocked, LIVE, REVIEW, VERSION as
 from studio_builder_handoff import prepare_builder, stage_builder_patch
 from studio_memory import MemoryBlocked, approved_knowledge, review_history
 from studio_review_handoff import review_handoff
+from studio_rollback_rehearsal import SCENARIOS as ROLLBACK_SCENARIOS, VERSION as ROLLBACK_VERSION, exercise
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, policy_document
 from studio_simulated_capability import CapabilityBlocked, issue, simulate
 from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare, run
@@ -182,13 +183,25 @@ def verify(image_id, base_image, base_id):
                 raise RuntimeError("Bound technical checks or independent human gate did not match.")
         application = {"assessment": ApplicationBlocked(
             "technical_review_not_ready", ("passing_bound_review",)).outcome()}
+        rollbacks = []
         if handoff["status"] == "ready_for_owner_review":
+            rollback_plan = {"version": ROLLBACK_VERSION, "source_commit": head,
+                             "source_tree": git(ROOT, "rev-parse", f"{head}^{{tree}}"),
+                             "candidate_snapshot_sha256": handoff["verification"]["snapshot_sha256"],
+                             "review_receipt_sha256": handoff["audit"]["receipt_sha256"]}
+            rollback_pin = fingerprint(rollback_plan)
+            rollbacks = [exercise(rollback_plan, rollback_pin, scenario) for scenario in ROLLBACK_SCENARIOS]
+            if ([row["unreconciled_fixture_actions"] for row in rollbacks] != [0, 1]
+                    or any(row["baseline_rows_sha256"] != row["restored_rows_sha256"]
+                           or row["live_rollback_gate_satisfied"] or row["release_authorized"] for row in rollbacks)):
+                raise RuntimeError("Isolated rollback or explicit pending-work accounting did not hold.")
             contract = json.loads(git(ROOT, "show", f"{head}:{APPLICATION_CONTRACT}"))
             application = application_report(head, contract, context=context, staged=staged,
                                              task_rules=task_rules, behavior=behavior, attempts=attempts,
                                              handoff=handoff, history=history)
         return {
             "application_release_assessment": application,
+            "isolated_rollback_rehearsal": rollbacks,
             "source_commit": head, "synthetic_staged_path": PATH, "draft_source": "coding_assistant_fixture",
             "planning_packet_sha256": fingerprint(packet), "work_order_sha256": approved,
             "isolated_behavior_check": behavior, "fixed_behavior_cases": 5,
@@ -226,6 +239,7 @@ def main():
     print("Scoped simulated retries reconciled; replay repeated neither staging, simulation, nor review.")
     print("Bound review verified technical evidence and replay; human policy approval remained required.")
     print("Agents_365 application review passed seven isolated gates; eight production gates remain blocked.")
+    print("Both isolated rollback cases restored the baseline; one candidate-only fixture action requires reconciliation.")
     return 0
 
 
