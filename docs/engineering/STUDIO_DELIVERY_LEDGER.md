@@ -13,7 +13,8 @@ remain separate from CI success.
 | Three-layer builder context | [Authority, task, evidence](../STUDIO_BUILDER_HANDOFF.md), added with this increment | Rebuilt and verified at staging; task text and evidence cannot extend child authority |
 | Explicit evidence provenance gate | [Bound review v2](../STUDIO_REVIEW_HANDOFF.md) | Exact-manifest comparison, missing evidence declared, and audit failures block until reconciliation. No authority granted |
 | Review memory and state isolation | [Studio memory boundaries](../STUDIO_REVIEW_HANDOFF.md) | One-use expiring scratch, scoped audit history and separately pinned precedent references. No live catalog or authority |
-| Next integration boundary | Scoped mock capabilities | Open: broker simulated capabilities with expiry, action identity and safe retry/reconciliation |
+| Scoped mock capabilities | [Simulated capability broker](../STUDIO_SIMULATED_CAPABILITY.md) | Short-lived exact-task permits, bounded retries and atomic append-only receipts. No live credentials or external effects |
+| Next integration boundary | Regression, drift and governed learning | Open: freeze planned-versus-actual rubrics and prospective holdouts; preserve distinct approvals before suggestion and promotion |
 
 Track verified outcomes and commit/CI references here when making meaningful
 changes. Do not put raw prompts, private details or secrets in this ledger.
