@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from core import fingerprint
-from engineering_roles import normalize, outputs
+from engineering_roles import LEGACY_VERSION, ROLES, normalize, outputs
 from engineering_studio import run_studio, sample_brief
 from studio_packet_verify import InvalidPacket, MAX_BYTES, load_packet, verify_packet
 
@@ -32,8 +32,17 @@ class VerifyTests(unittest.TestCase):
         self.assertFalse(one["fixture_verified"])
         self.assertEqual(two["status"], "anchored_integrity_verified")
         self.assertTrue(two["fixture_verified"])
-        self.assertEqual(two["roles_verified"], 11)
+        self.assertEqual(two["roles_verified"], len(ROLES))
         self.assertFalse(two["release_authorized"])
+
+    def test_legacy_packet_remains_verifiable_without_new_roles(self):
+        legacy = run_studio(self.root, self.custom["request"], version=LEGACY_VERSION)
+        self.assertEqual(verify_packet(legacy, fingerprint(legacy))["roles_verified"], 11)
+        self.assertNotEqual(legacy["job_id"], self.custom["job_id"])
+        packet = copy.deepcopy(self.custom)
+        packet["roles"][0]["evidence"]["rule_version"] = LEGACY_VERSION
+        with self.assertRaises(InvalidPacket):
+            verify_packet(packet)
 
     def test_changed_role_or_receipt_fails(self):
         for field in ("result", "receipt", "lineage", "role"):

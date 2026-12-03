@@ -9,7 +9,7 @@ from jsonschema import validate
 from coding_pilot import Pilot, ROLES as PILOT_ROLES
 from core import Orchestrator, encode, fingerprint
 from engineering_roles import (
-    CATALOG, FIXTURE, GATES, INTAKE, ROLES, VERSION, grade, studio_registry,
+    CATALOG, FIXTURE, GATES, INTAKE, ROLE_SETS, VERSION, grade, studio_registry,
 )
 
 _LOCK = RLock()
@@ -33,7 +33,7 @@ def run_fixture(path):
         worker.close()
 
 
-def evidence(control, role, task, payload):
+def evidence(control, role, task, payload, version):
     kind = f"studio.{role}"
     if (task["kind"] != kind or task["agent"] != kind + "@1" or task["mode"] != "static"
             or task["status"] != "review" or json.loads(task["payload"]) != payload
@@ -70,28 +70,30 @@ def evidence(control, role, task, payload):
         raise RuntimeError("Role execution trace does not match its frozen plan.")
     return {
         "task": task["id"], "attempt": task["attempts"], "role": role, "contract": task["agent"],
-        "rule_version": VERSION, "plan_digest": plan["plan_hash"], "grade_digest": fingerprint(score),
+        "rule_version": version, "plan_digest": plan["plan_hash"], "grade_digest": fingerprint(score),
         "input_digest": fingerprint(payload), "output_digest": fingerprint(result),
         "prior_receipts": payload["previous"], "result": result,
     }
 
 
-def run_studio(root, request, *, sample=False):
+def run_studio(root, request, *, sample=False, version=VERSION):
     """Ingest only validated text. Restricted briefs and unofficial fixture claims fail closed."""
     validate(request, INTAKE)
     if type(sample) is not bool or (sample and request != FIXTURE):
         raise ValueError("Only the built-in brief may request synthetic code execution.")
-    job = fingerprint([VERSION, request, sample])
+    if version not in ROLE_SETS:
+        raise ValueError("Unknown Studio role roster.")
+    job = fingerprint([version, request, sample])
     directory = Path(root) / job
     with _LOCK:
-        control = Orchestrator(directory / "studio.sqlite", "engineering-studio", studio_registry())
+        control = Orchestrator(directory / "studio.sqlite", "engineering-studio", studio_registry(version))
         try:
-            return drive(control, directory, job, request, sample)
+            return drive(control, directory, job, request, sample, version)
         finally:
             control.db.close()
 
 
-def drive(control, directory, job, request, sample):
+def drive(control, directory, job, request, sample, version):
     control.db.executescript("""
     CREATE TABLE IF NOT EXISTS studio_receipts (
         role TEXT PRIMARY KEY, task_id INTEGER UNIQUE NOT NULL REFERENCES tasks(id),
@@ -103,7 +105,7 @@ def drive(control, directory, job, request, sample):
     BEGIN SELECT RAISE(ABORT,'immutable studio receipt'); END;
     """)
     fixture, fixture_digest, previous, results = None, None, [], []
-    for role in ROLES:
+    for role in ROLE_SETS[version]:
         if role == "build" and sample:
             fixture = run_fixture(directory / "coding-fixture.sqlite")
             fixture_digest = fingerprint(fixture)
@@ -111,7 +113,7 @@ def drive(control, directory, job, request, sample):
                    "previous": previous.copy()}
         existing = control.db.execute("SELECT * FROM studio_receipts WHERE role=?", (role,)).fetchone()
         if existing:
-            sealed = evidence(control, role, control.get(existing["task_id"]), payload)
+            sealed = evidence(control, role, control.get(existing["task_id"]), payload, version)
             if fingerprint(sealed) != existing["digest"] or encode(sealed) != existing["receipt"]:
                 raise RuntimeError("Sealed role evidence changed.")
             digest = existing["digest"]
@@ -132,7 +134,7 @@ def drive(control, directory, job, request, sample):
                             roles=results, fixture=None, release_authorized=False,
                             approval_gates=list(GATES))
             with control.tx():
-                sealed = evidence(control, role, control.get(task_id), payload)
+                sealed = evidence(control, role, control.get(task_id), payload, version)
                 digest = fingerprint(sealed)
                 control.db.execute("INSERT INTO studio_receipts VALUES (?,?,?,?)",
                                    (role, task_id, digest, encode(sealed)))

@@ -1,4 +1,4 @@
-"""Offline verifier for Engineering Studio v1 review packets."""
+"""Offline verifier for versioned Engineering Studio review packets."""
 import argparse
 import hmac
 import json
@@ -10,7 +10,7 @@ from jsonschema import ValidationError, validate
 
 from coding_pilot import ISSUE, ROLES as FIXTURE_ROLES, SOURCE_HASH, verify_draft
 from core import encode, fingerprint
-from engineering_roles import CATALOG, FIXTURE, GATES, INTAKE, OUTPUT, ROLES, VERSION, grade, outputs
+from engineering_roles import CATALOG, FIXTURE, GATES, INTAKE, OUTPUT, ROLE_SETS, grade, outputs
 
 MAX_BYTES = 256 * 1024
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -105,14 +105,18 @@ def verify_packet(packet, expected_digest=None):
     expected_state = "fixture_ready_for_owner_review" if sample else "planning_ready_for_owner_review"
     require(packet["status"] == expected_state and packet["fixture_digest"] == fixture_digest,
             "Packet state or fixture digest does not match evidence.")
-    job = fingerprint([VERSION, packet["request"], sample])
-    require(packet["job_id"] == job, "Job digest does not match intake.")
-
     roles = packet["roles"]
-    require(isinstance(roles, list) and len(roles) == len(ROLES), "Unexpected role count.")
+    require(isinstance(roles, list) and roles and isinstance(roles[0], dict)
+            and isinstance(roles[0].get("evidence"), dict), "Invalid role envelope.")
+    version = roles[0]["evidence"].get("rule_version")
+    require(isinstance(version, str) and version in ROLE_SETS, "Unknown role roster.")
+    roster = ROLE_SETS[version]
+    require(len(roles) == len(roster), "Unexpected role count.")
+    job = fingerprint([version, packet["request"], sample])
+    require(packet["job_id"] == job, "Job digest does not match intake.")
     prior, task_ids = [], set()
-    first_fixture_role = ROLES.index("build")
-    for index, (role, row) in enumerate(zip(ROLES, roles)):
+    first_fixture_role = roster.index("build")
+    for index, (role, row) in enumerate(zip(roster, roles)):
         require(keys(row, {"name", "receipt_sha256", "evidence"})
                 and row["name"] == CATALOG[role], "Unexpected role order.")
         ev = row["evidence"]
@@ -120,7 +124,7 @@ def verify_packet(packet, expected_digest=None):
         require(type(ev["task"]) is int and ev["task"] > 0 and ev["task"] not in task_ids
                 and type(ev["attempt"]) is int and 1 <= ev["attempt"] <= 2
                 and ev["role"] == role and ev["contract"] == f"studio.{role}@1"
-                and ev["rule_version"] == VERSION and ev["prior_receipts"] == prior
+                and ev["rule_version"] == version and ev["prior_receipts"] == prior
                 and is_digest(ev["plan_digest"]) and is_digest(ev["grade_digest"]),
                 "Receipt metadata or lineage is invalid.")
         task_ids.add(ev["task"])
@@ -132,7 +136,7 @@ def verify_packet(packet, expected_digest=None):
         result = ev["result"]
         schema_valid(result, OUTPUT)
         require(ev["input_digest"] == fingerprint(payload) and ev["output_digest"] == fingerprint(result)
-                and grade(role, payload, result)["passed"] and result == outputs(role, payload),
+                and grade(role, payload, result)["passed"] and result == outputs(role, payload, version),
                 "Role artifact does not match the verified intake and context.")
         digest = fingerprint(ev)
         require(row["receipt_sha256"] == digest, "Role receipt digest does not match.")

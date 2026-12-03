@@ -1,8 +1,8 @@
 # Engineering Studio: local review pilot
 
 Apply the cumulative patch to Agents_365 main
-`f15994f5185900f5debeabacfc7201913c9f51f9`. This patch **includes** the
-previous standalone coding pilot; do not apply that patch first.
+`f15994f5185900f5debeabacfc7201913c9f51f9`. The cumulative patch **includes** the previous standalone coding pilot. If
+you checked out the Engineering Studio feature branch, do not apply it again.
 
 Launch from the checkout root with Python 3.11 or a compatible environment:
 
@@ -27,8 +27,12 @@ persistence; delete that directory yourself when the drafts are no longer needed
 | Solution architect | Work-type-specific design questions and boundaries |
 | UX/accessibility designer | Interaction review checklist, or explicit no-UI scope |
 | Data engineer | Data boundary and migration checklist |
-| Security/privacy reviewer | Scope and approval checklist, not a penetration test |
+| Infrastructure engineer | Hosting, IaC, compute, backup/restore, capacity and rollback plan |
+| Network engineer | Service flow, private routing, ingress/egress, DNS and TLS design |
+| Security/privacy reviewer | Threat boundaries, identity, data handling and approval checklist |
+| CI and software supply-chain engineer | Build reproducibility, dependencies, artifact verifications |
 | Software engineer | Verified-scope fixture patch, or a blocked implementation task |
+| Independent code reviewer | Exact-diff review and separate sign-off checklist |
 | Independent QA | Recorded fixture checks, or criterion-linked test plan |
 | Technical writer | Handoff and runbook checklist |
 | Reliability engineer | Operations and rollback checklist |
@@ -55,3 +59,23 @@ deployments, migrations, communications, credentials, paid model calls,
 or background improvement proposals are enabled here. Production-grade
 authentication, distributed execution, layered memory, and human-gated
 improvement promotion are not implemented by this increment.
+
+
+## Coverage and separation of duties
+
+The v2 roster has 15 roles. Infrastructure proposes what resources exist;
+Network proposes what can connect to them; Security evaluates whether access
+and data handling meet policy. The CI/build role owns how artifacts are
+produced; the Software Engineer owns the application patch. Code Review
+inspects the change independently of the builder; QA tests behavior, and
+Release cannot take its place or approve its own work.
+
+Keep cost and capacity with Infrastructure, accessibility with UX,
+performance and incident readiness with Reliability, and schema changes
+with Data unless a project needs a dedicated specialist. These responsibilities
+are design and evidence drafts only in the local pilot. Existing 11-role
+v1 exports remain verifiable without claiming the new roles ran.
+
+Once someone has approved an exact scope, use
+[the staged-patch work-order checker](STUDIO_WORK_ORDERS.md) before handing
+the candidate to the independent reviewer.

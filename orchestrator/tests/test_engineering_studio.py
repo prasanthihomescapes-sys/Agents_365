@@ -36,12 +36,29 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(packet["release_authorized"])
         self.assertIsNone(packet["fixture"])
 
+    def test_specialists_cover_distinct_responsibilities_without_provisioning(self):
+        packet = run_studio(self.root, brief())
+        results = {row["evidence"]["role"]: row["evidence"]["result"] for row in packet["roles"]}
+        self.assertEqual(len(results), 15)
+        marker = {
+            "infrastructure": "infrastructure-as-code", "network": "DNS/TLS",
+            "security": "threat boundaries", "build_systems": "dependency inventory",
+            "code_review": "separate reviewer",
+        }
+        for role, phrase in marker.items():
+            with self.subTest(role=role):
+                self.assertEqual(results[role]["status"], "draft")
+                self.assertTrue(any(phrase in row["work"] for row in results[role]["items"]))
+        self.assertFalse(packet["release_authorized"])
+
     def test_built_in_sample_runs_patch_and_checks_without_release(self):
         packet = run_studio(self.root, sample_brief(), sample=True)
         self.assertIn("+    return units * unit_cents", packet["fixture"]["patch"])
         self.assertEqual([r["actual"] for r in packet["fixture"]["checks"]], [375, 0, 0])
         states = {r["evidence"]["role"]: r["evidence"]["result"]["status"] for r in packet["roles"]}
         self.assertEqual(states["qa"], "fixture_complete")
+        self.assertEqual(states["infrastructure"], "not_applicable")
+        self.assertEqual(states["network"], "not_applicable")
         self.assertEqual(states["release"], "blocked")
         self.assertFalse(packet["release_authorized"])
 
