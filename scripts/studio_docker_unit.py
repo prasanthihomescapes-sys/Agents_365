@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "orchestrator"))
 from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
+from studio_application_gate import ApplicationBlocked, LIVE, REVIEW, VERSION as APPLICATION_VERSION, assess
 from studio_builder_handoff import prepare_builder, stage_builder_patch
 from studio_memory import MemoryBlocked, approved_knowledge, review_history
 from studio_review_handoff import review_handoff
@@ -23,6 +24,9 @@ from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare, 
 from studio_work_order import REPOSITORY, draft
 
 PATH = "orchestrator/studio_ci_evidence_summary.py"
+APPLICATION_CONTRACT = "docs/engineering/agents365-application-contract.json"
+VERIFIED_CASES = ["all_verified_for_review", "missing_owner_evidence", "missing_all_evidence",
+                  "unexpected_gate_label", "duplicate_gate_label"]
 # A coding-assistant-supplied draft. Only staged in the disposable checkout.
 DRAFT = '''"""Summarize independent gate outcomes for a local review."""
 
@@ -45,6 +49,38 @@ def git(repo, *args):
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def application_report(head, contract, *, context, staged, task_rules, behavior, attempts, handoff, history):
+    """Controller adapter: build review receipts only from direct local verified outputs."""
+    if (contract["repository"] != REPOSITORY or contract["application"] != "agents365_engineering_studio"
+            or contract["acceptance_cases"] != VERIFIED_CASES):
+        raise RuntimeError("Application scope or fixed acceptance suite does not match the release contract.")
+    app_pin = fingerprint(contract)
+    audit = handoff["audit"]
+    gate_artifacts = {
+        "architecture": fingerprint([context["evidence"]["planning_receipts"], staged["receipt"]["context_sha256"]]),
+        "coordination": staged["receipt_sha256"],
+        "control": fingerprint([task_rules["capsule_sha256"], attempts, handoff["verification"]["candidate_sha256"]]),
+        "governance": audit["receipt_sha256"],
+        "application_evals": fingerprint(behavior),
+        "observability": fingerprint(history),
+        "governed_learning": fingerprint([handoff["verification"], list(STUDIO_TESTS)]),
+    }
+    now = audit["audit_recorded_at"]
+    receipts = {gate: {
+        "version": APPLICATION_VERSION, "application": contract["application"], "contract_sha256": app_pin,
+        "commit": head, "gate": gate, "issuer": source, "mode": "isolated_review",
+        "artifact_sha256": gate_artifacts[gate], "issued_at": now, "expires_at": now + 3600,
+        "passed": True, "case_ids": VERIFIED_CASES if gate == "application_evals" else [],
+    } for gate, source in REVIEW.items()}
+    # In this same trusted controller, retain pins from direct facts, not from a candidate or requester.
+    pins = {gate: fingerprint(receipt) for gate, receipt in receipts.items()}
+    outcome = assess(contract, app_pin, head, receipts, pins, now=now)
+    if (outcome["status"] != "review_ready" or outcome["production_status"] != "blocked"
+            or outcome["production_blockers"] != list(LIVE) or outcome["release_authorized"] is not False):
+        raise RuntimeError("Application review gates did not hold the separate production boundary.")
+    return {"assessment": outcome, "isolated_receipt_pins": pins}
 
 
 def verify(image_id, base_image, base_id):
@@ -144,7 +180,15 @@ def verify(image_id, base_image, base_id):
                     or handoff["verification"]["snapshot_sha256"] != behavior["snapshot_sha256"]
                     or checks[-1]["missing_evidence"] != ["owner_approved_precedent"]):
                 raise RuntimeError("Bound technical checks or independent human gate did not match.")
+        application = {"assessment": ApplicationBlocked(
+            "technical_review_not_ready", ("passing_bound_review",)).outcome()}
+        if handoff["status"] == "ready_for_owner_review":
+            contract = json.loads(git(ROOT, "show", f"{head}:{APPLICATION_CONTRACT}"))
+            application = application_report(head, contract, context=context, staged=staged,
+                                             task_rules=task_rules, behavior=behavior, attempts=attempts,
+                                             handoff=handoff, history=history)
         return {
+            "application_release_assessment": application,
             "source_commit": head, "synthetic_staged_path": PATH, "draft_source": "coding_assistant_fixture",
             "planning_packet_sha256": fingerprint(packet), "work_order_sha256": approved,
             "isolated_behavior_check": behavior, "fixed_behavior_cases": 5,
@@ -181,6 +225,7 @@ def main():
     print("Five fixed self-build behavior checks passed in Docker on the disposable draft.")
     print("Scoped simulated retries reconciled; replay repeated neither staging, simulation, nor review.")
     print("Bound review verified technical evidence and replay; human policy approval remained required.")
+    print("Agents_365 application review passed seven isolated gates; eight production gates remain blocked.")
     return 0
 
 

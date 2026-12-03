@@ -19,3 +19,8 @@ remain separate from CI success.
 
 Track verified outcomes and commit/CI references here when making meaningful
 changes. Do not put raw prompts, private details or secrets in this ledger.
+
+The repository is also the first application in the
+[application release proof](../STUDIO_APPLICATION_RELEASE.md). The v12
+offline control requires seven application-scoped review checks and reports
+eight live production gates as missing. No production deployment is authorized.

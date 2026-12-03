@@ -1,0 +1,31 @@
+{
+  "version": "studio-application-v1",
+  "application": "agents365_engineering_studio",
+  "repository": "prasanthihomescapes-sys/Agents_365",
+  "business_outcome": "Turn a software maintenance brief into a scoped and independently verified review handoff without repeating work or deploying it.",
+  "roles": {
+    "requirements": "requirements_agent",
+    "architect": "solution_architect",
+    "builder": "draft_only_builder",
+    "independent_verifier": "isolated_qa_verifier",
+    "operations": "reliability_operator",
+    "release_owner": "human_release_owner"
+  },
+  "handoffs": [
+    ["requirements", "architect"],
+    ["architect", "builder"],
+    ["builder", "independent_verifier"],
+    ["independent_verifier", "operations"],
+    ["operations", "release_owner"]
+  ],
+  "review_effects": ["draft", "verify_in_isolation", "record_redacted_evidence"],
+  "acceptance_cases": [
+    "all_verified_for_review",
+    "missing_owner_evidence",
+    "missing_all_evidence",
+    "unexpected_gate_label",
+    "duplicate_gate_label"
+  ],
+  "signals": ["audit_receipt", "blocked_or_missing_evidence", "retry_or_replay", "isolated_test_result"],
+  "learning_mode": "human_gated_evidence_only"
+}
