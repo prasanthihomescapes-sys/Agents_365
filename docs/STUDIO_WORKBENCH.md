@@ -22,3 +22,19 @@ background worker.
 The portfolio [case study and CI instructions](PORTFOLIO_LANGGRAPH_LANGSMITH.md)
 describe how both routes are evaluated. This workbench is local, not a
 production deployment or multi-tenant service.
+
+## Hand off an engineering review
+
+After the engineering roles and their exact local receipts verify, the
+**Build handoff** section shows the goal, scope constraints, acceptance
+checklist, and what a human must decide next. **Download build handoff** exports
+a structured JSON draft for a developer, with the packet digest and proposed
+architecture, build and independent review notes.
+
+A real brief has no approved repository, base commit or file list until a human
+sets that scope separately. That brief's acceptance checks are explicitly
+**not run**. The fictional invoice example reports its own fixture checks
+separately; those checks cannot be counted as evidence for a real build. The
+handoff is not an executable work order and cannot grant execution or release
+authority. It is withheld when the reviewed packet does not match the exact
+verified local receipts.

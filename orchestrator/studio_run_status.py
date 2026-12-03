@@ -48,7 +48,12 @@ def status(root, job_id):
     return read_snapshot(root, job_id, include_recovery=False)
 
 
-def read_snapshot(root, job_id, *, include_recovery):
+def review_snapshot(root, job_id):
+    """Internal Studio view: include ordered receipt pins only for a verified run."""
+    return read_snapshot(root, job_id, include_recovery=False, include_receipts=True)
+
+
+def read_snapshot(root, job_id, *, include_recovery, include_receipts=False):
     if not isinstance(job_id, str) or not JOB.fullmatch(job_id):
         return result("unverifiable", "invalid_job_id")
     try:
@@ -66,7 +71,8 @@ def read_snapshot(root, job_id, *, include_recovery):
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
-            return snapshot(db, job_id, time.time(), include_recovery=include_recovery)
+            return snapshot(db, job_id, time.time(), include_recovery=include_recovery,
+                            include_receipts=include_receipts)
     except Unverified:
         return result("unverifiable", "inconsistent_job_evidence")
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RuntimeError, ValidationError):
@@ -84,7 +90,7 @@ def identity(payload, job_id):
     return versions[0]
 
 
-def snapshot(db, job_id, now, *, include_recovery=False):
+def snapshot(db, job_id, now, *, include_recovery=False, include_receipts=False):
     local = db.execute("SELECT slot,client FROM identity LIMIT 2").fetchall()
     require([tuple(row) for row in local] == [(1, "engineering-studio")])
     limit = max(map(len, ROLE_SETS.values())) + 1
@@ -134,7 +140,10 @@ def snapshot(db, job_id, now, *, include_recovery=False):
         sealed.append(role)
         pins.append(row["digest"])
     if len(sealed) == len(roles):
-        return result("roles_verified", "all_role_receipts_verified", sealed=sealed, count=len(roles))
+        view = result("roles_verified", "all_role_receipts_verified", sealed=sealed, count=len(roles))
+        if include_receipts:
+            view.update({"job_id": job_id, "role_receipt_sha256": pins})
+        return view
     return result("waiting_for_evidence", "next_role_not_recorded", sealed=sealed,
                   active=roles[len(sealed)], count=len(roles))
 

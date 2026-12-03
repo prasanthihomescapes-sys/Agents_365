@@ -10,8 +10,8 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
-from studio_packet_verify import verify_packet
-from studio_run_status import status
+from studio_build_brief import build_brief
+from studio_run_status import review_snapshot
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
@@ -125,10 +125,10 @@ if submitted or fixture:
 packet = st.session_state.get("studio_result")
 job = st.session_state.get("studio_job")
 snapshot = None
-proof = None
+handoff = None
 if job:
     home = st.session_state.get("studio_home")
-    snapshot = status(home, job) if home else {
+    snapshot = review_snapshot(home, job) if home else {
         "status": "not_observed", "verified_roles": [], "expected_role_count": None, "active_role": None,
     }
     render_timeline(snapshot)
@@ -136,10 +136,10 @@ if packet and packet["status"] == "workflow_blocked":
     st.error("A role did not pass its evidence gate.")
 if packet and snapshot and snapshot["status"] == "roles_verified" and packet["job_id"] == job:
     try:
-        proof = verify_packet(packet)
+        handoff = build_brief(packet, snapshot)
     except ValueError:
-        st.error("Review packet failed the offline evidence check. Download unavailable.")
-if proof:
+        st.error("Review packet does not match the verified local evidence. Downloads unavailable.")
+if handoff:
     st.divider()
     st.subheader("Review packet")
     st.caption(f"Job {packet['job_id'][:12]}  ·  {st.session_state.get('studio_run_engine', 'Deterministic')} routing  ·  Local only")
@@ -164,9 +164,24 @@ if proof:
         st.code(packet["fixture"]["patch"], language="diff")
         st.dataframe(packet["fixture"]["checks"], hide_index=True)
     st.caption("Canonical packet SHA-256. Keep it separately for review.")
-    st.code(proof["packet_sha256"], language=None)
+    st.code(handoff["evidence"]["review_packet_sha256"], language=None)
     st.download_button("Download review packet", json.dumps(packet, indent=2),
                        file_name="agents365-review-packet.json", mime="application/json")
+    st.subheader("Build handoff")
+    if handoff["mode"] == "fictional_fixture_only":
+        st.info(f"Fictional example only: {handoff['evidence']['fixture_behavior_checks']} fixture checks passed. "
+                "No real project was built or tested.")
+    else:
+        st.info("Draft for developer review. No project code was changed or tested.")
+    st.text(handoff["brief"]["goal"])
+    if handoff["scope"]["requested_constraints"]:
+        st.text("Requested constraints: " + handoff["scope"]["requested_constraints"])
+    st.text("Acceptance checklist")
+    for item in handoff["acceptance_checklist"]:
+        st.text(f"{item['id']}: {item['requirement']} (not run on a real project)")
+    st.text(handoff["next_human_decision"])
+    st.download_button("Download build handoff", json.dumps(handoff, indent=2),
+                       file_name="agents365-build-handoff.json", mime="application/json")
 else:
     with st.expander("Engineering team"):
         for label in CATALOG.values():
