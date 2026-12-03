@@ -58,6 +58,7 @@ accuracy on real meetings or performance of a live model.
 
 ```sh
 python orchestrator/studio_langgraph.py --sample
+python meeting-to-action/studio_portfolio_eval.py
 ```
 
 This runs the actual Studio fixture through its role nodes, including the
@@ -71,8 +72,17 @@ can replay those receipts without executing sealed work again.
 The CLI is an opt-in pilot, not a replacement for the default Studio screen
 or the pre-existing offline Docker profile. The same Python entry point
 accepts `langgraph=True` in `run_studio`. Standard Orchestrator CI runs the
-graph tests with no hosted traces. The original Meeting-to-Action LangSmith
-suite continues to run separately.
+graph tests with no hosted traces. The two SDK evaluation suites produce
+separate reports in the Meeting-to-Action CI artifact.
+
+The Studio suite checks four cases: complete planning, the built-in coding
+fixture, a worker that cannot move past delivery, and replay against a receipt
+whose associated output has changed. It compares the ordered roles actually
+submitted, attempt count, terminal state, re-verified receipt prefix and
+absence of release authorization. The references are independent of the
+runtime role roster. Changed evidence must stop replay without executing
+another role. This is local contract and routing evidence, not proof of live
+model quality or of a production deployment.
 
 ## How to explain it in an interview
 

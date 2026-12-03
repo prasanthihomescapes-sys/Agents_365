@@ -92,37 +92,46 @@ def draft_only(outputs):
     return outputs.get("draft_only") is True
 
 
-def local_evaluation():
-    expected = references()
-    examples = [Example(id=uuid5(DATASET_ID, key), dataset_id=DATASET_ID,
+def run_local_suite(*, suite, dataset_id, dataset, expected, target, evaluators):
+    metrics = {fn.__name__ for fn in evaluators}
+    if not expected or not metrics or len(metrics) != len(evaluators):
+        raise ValueError("Evaluation contract missing or ambiguous.")
+    examples = [Example(id=uuid5(dataset_id, key), dataset_id=dataset_id,
                         inputs={"case": key}, outputs=value) for key, value in expected.items()]
     # Explicit non-production client, no environment-provided endpoint or key.
     client = Client(api_url="http://127.0.0.1:1", api_key="offline-fixture-placeholder",
                     auto_batch_tracing=False)
     rows = {}
     with tracing_context(enabled=False, parent=False, client=client):
-        evaluation = evaluate(predict, data=examples, client=client, upload_results=False,
+        evaluation = evaluate(target, data=examples, client=client, upload_results=False,
                               disable_evaluator_tracing=True, max_concurrency=0,
-                              evaluators=[exact_items, bounded_attempts, validation_visible, draft_only])
+                              evaluators=evaluators)
         for row in evaluation:
             case = row["example"].inputs["case"]
             checks = row["evaluation_results"]["results"]
-            if case not in expected or case in rows or len(checks) != len(METRICS):
+            if case not in expected or case in rows or len(checks) != len(metrics):
                 raise ValueError("Unexpected evaluation receipt schema.")
             scores = {check.key: check.score is True or
                       (type(check.score) in (int, float) and check.score == 1) for check in checks}
-            if set(scores) != set(METRICS):
+            if set(scores) != metrics:
                 raise ValueError("Required evaluator receipt missing.")
             rows[case] = {"checks": scores, "trace_id": str(row["run"].id),
                           "run_succeeded": not row["run"].error}
     if set(rows) != set(expected):
         raise ValueError("Required fixture result missing.")
-    dataset = {"transcript": SAMPLE, "scripted_attempts": SCRIPTED_ATTEMPTS, "references": expected}
-    return {"mode": "local_only_no_upload", "suite": "agents365-meeting-v1",
+    return {"mode": "local_only_no_upload", "suite": suite,
             "dataset_sha256": sha256(json.dumps(dataset, sort_keys=True).encode()).hexdigest(),
             "versions": {name: version(name) for name in ("langgraph", "langchain-core", "langsmith")},
             "cases": rows, "passed": all(r["run_succeeded"] and all(r["checks"].values()) for r in rows.values()),
             "release_authorized": False}
+
+
+def local_evaluation():
+    expected = references()
+    dataset = {"transcript": SAMPLE, "scripted_attempts": SCRIPTED_ATTEMPTS, "references": expected}
+    return run_local_suite(suite="agents365-meeting-v1", dataset_id=DATASET_ID,
+                           dataset=dataset, expected=expected, target=predict,
+                           evaluators=[exact_items, bounded_attempts, validation_visible, draft_only])
 
 
 def git(*args):
@@ -130,7 +139,7 @@ def git(*args):
     return subprocess.check_output(["git", "-C", str(repo), *args], timeout=10, text=True).strip()
 
 
-def main():
+def offline_main(evaluation):
     # This CLI is a dedicated local process. Prohibit DNS and socket connection
     # attempts even when ambient LangChain/LangSmith tracing is configured.
     blocked = []
@@ -149,7 +158,7 @@ def main():
         if git("status", "--porcelain", "--untracked-files=no"):
             raise ValueError("Tracked checkout must be clean.")
         with redirect_stdout(sys.stderr):
-            report = local_evaluation()
+            report = evaluation()
         if blocked:
             raise ValueError("Network boundary violated.")
         print(json.dumps({**report, **identity}, sort_keys=True))
@@ -161,4 +170,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(offline_main(local_evaluation))
