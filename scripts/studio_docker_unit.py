@@ -13,7 +13,9 @@ sys.path.insert(0, str(ROOT / "orchestrator"))
 from core import fingerprint
 from engineering_roles import normalize
 from engineering_studio import run_studio
-from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare, run
+from studio_review_handoff import review_handoff
+from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, policy_document
+from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare
 from studio_work_order import REPOSITORY, draft
 
 PATH = "orchestrator/studio_ci_review_marker.py"
@@ -44,14 +46,32 @@ def verify(image_id, base_image, base_id):
             marker.write('"""Synthetic CI marker; never published or imported."""\n')
         git(repo, "add", "--", PATH)
         capsule = prepare(repo, packet, work["work_order"], work["work_order_sha256"], image_id, "studio-unit")
-        result = run(repo, packet, work["work_order"], capsule["capsule"], capsule["capsule_sha256"])
+        ledger = AuditLedger(root / "review-audit.sqlite")
+        try:
+            args = (repo, packet, work["work_order"], capsule["capsule"], capsule["capsule_sha256"],
+                    fingerprint(policy_document(BOUND_POLICY_VERSION)), ledger)
+            handoff = review_handoff(*args)
+            replay = review_handoff(*args)
+            audit_proof = ledger.verify(handoff["audit"]["audit_chain_sha256"])
+        finally:
+            ledger.close()
+        if (replay["reused_recorded_verification"] is not True or replay["audit"] != handoff["audit"]
+                or audit_proof["records"] != 1 or handoff["authorized"] is not False
+                or handoff["release_authorized"] is not False):
+            raise RuntimeError("Review replay or human authorization boundary did not hold.")
+        if handoff["status"] == "ready_for_owner_review":
+            checks = handoff["audit"]["receipt"]["checks"]
+            if [entry["passed"] for entry in checks] != [True, True, True, False]:
+                raise RuntimeError("Bound technical checks or independent human gate did not match.")
         return {
             "source_commit": head, "synthetic_staged_path": PATH,
             "base_image": base_image, "base_image_id": base_id,
             "dependency_lock_sha256": sha(ROOT / "scripts/studio-ci/requirements.lock"),
             "image_recipe_sha256": sha(ROOT / "scripts/studio-ci/Dockerfile"),
             "required_modules": list(STUDIO_TESTS), "minimum_tests": MIN_STUDIO_TESTS,
-            "verification": result, "release_authorized": False,
+            "verification": handoff["verification"], "review_handoff": handoff["audit"],
+            "review_state": handoff["status"], "replayed_without_rerun": True,
+            "audit_proof": audit_proof, "release_authorized": False,
         }
 
 
@@ -64,10 +84,12 @@ def main():
     args = parser.parse_args()
     evidence = verify(args.image_id, args.base_image, args.base_id)
     args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-    if not evidence["verification"]["test_suite_passed"]:
+    if (evidence["review_state"] != "ready_for_owner_review"
+            or not (evidence["verification"] or {}).get("test_suite_passed")):
         print("Isolated Studio suite did not pass; output digest is in the receipt.", file=sys.stderr)
         return 1
     print(f"Offline Studio suite passed: {len(STUDIO_TESTS)} required modules, at least {MIN_STUDIO_TESTS} tests.")
+    print("Bound review verified technical evidence and replay; human policy approval remained required.")
     return 0
 
 

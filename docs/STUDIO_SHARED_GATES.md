@@ -57,3 +57,7 @@ payloads. Exact replays of the same logical decision return its existing
 receipt; a changed decision needs a new attempt ID. SQL triggers reject
 normal edits and deletes. With no separately retained tail, a matching chain
 only attests internal consistency; SQLite admins can replace the file.
+
+The [bound review handoff](STUDIO_REVIEW_HANDOFF.md) pins a separate policy
+and obtains technical evidence from controller-owned adapters. The fixture
+entrypoint deliberately refuses caller evidence for that policy.

@@ -7,6 +7,7 @@ import sqlite3
 import stat
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -15,6 +16,7 @@ from core import encode, fingerprint
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 
 POLICY_VERSION = "studio-shared-gates-v1"
+BOUND_POLICY_VERSION = "studio-shared-gates-bound-v1"
 OPERATION = "review_candidate"
 MAX_EVIDENCE_TTL = 3600
 ZERO = "0" * 64
@@ -40,6 +42,12 @@ POLICIES = MappingProxyType({
         Gate("independent_output_check", "output", "fixture-output-verifier", "independent candidate result"),
         Gate("owner_precedent_bound", "policy", "fixture-policy-owner", "owner-approved policy precedent reference"),
     ),
+    BOUND_POLICY_VERSION: (
+        Gate("intake_scoped", "input", "packet-verifier", "anchored planning packet"),
+        Gate("work_order_scoped", "tool", "work-order-verifier", "candidate-bound staged scope"),
+        Gate("independent_output_check", "output", "isolated-runner", "in-process isolated Studio suite result"),
+        Gate("owner_precedent_bound", "policy", "human-policy-authority", "separate human precedent; not activated"),
+    ),
 })
 
 
@@ -54,10 +62,12 @@ def require(condition, message):
 
 def policy_document(version=POLICY_VERSION):
     require(isinstance(version, str) and version in POLICIES, "Unknown shared-gate policy version.")
+    fixture = version == POLICY_VERSION
+    issuer_key = "fixture_issuer" if fixture else "required_issuer"
     return {
-        "version": version, "mode": "fixture_shadow_only", "operation": OPERATION,
-        "gate_combination": "all_required", "max_evidence_ttl": MAX_EVIDENCE_TTL,
-        "gates": [{"gate_id": g.name, "layer": g.layer, "fixture_issuer": g.fixture_issuer,
+        "version": version, "mode": "fixture_shadow_only" if fixture else "bound_review_shadow_only",
+        "operation": OPERATION, "gate_combination": "all_required", "max_evidence_ttl": MAX_EVIDENCE_TTL,
+        "gates": [{"gate_id": g.name, "layer": g.layer, issuer_key: g.fixture_issuer,
                    "required_evidence": g.evidence} for g in POLICIES[version]],
         "release_authorized": False,
     }
@@ -118,6 +128,9 @@ def evaluate_shadow(request, evidence, expected_policy_digest, *, advisory_score
     if not is_digest(expected_policy_digest) or not hmac.compare_digest(expected_policy_digest, policy_digest):
         result["reason"] = "policy_digest_not_pinned"
         return result
+    if version != POLICY_VERSION:
+        result["reason"] = "bound_policy_rejects_caller_evidence"
+        return result
     wanted = POLICIES[version]
     known = {g.name for g in wanted}
     if not isinstance(evidence, list) or len(evidence) > len(known):
@@ -170,30 +183,40 @@ class AuditLedger:
     def close(self):
         self.db.close()
 
-    def evaluate(self, request, evidence, expected_policy_digest, **kwargs):
-        receipt = evaluate_shadow(request, evidence, expected_policy_digest, **kwargs)
-        digest = fingerprint(receipt)
+    @contextmanager
+    def transaction(self):
         self.db.execute("BEGIN IMMEDIATE")
         try:
-            old = self.db.execute("SELECT * FROM shared_gate_audit WHERE request_id=?",
-                                  (receipt["request_id"],)).fetchone()
-            if old:
-                require(old["receipt_sha256"] == digest and old["receipt"] == encode(receipt),
-                        "Logical request ID was reused with a different decision; use a new attempt ID.")
-                chain, seq, recorded_at = old["chain_sha256"], old["seq"], old["recorded_at"]
-            else:
-                last = self.db.execute("SELECT seq,chain_sha256 FROM shared_gate_audit ORDER BY seq DESC LIMIT 1").fetchone()
-                seq, prev = (last["seq"] + 1, last["chain_sha256"]) if last else (1, ZERO)
-                recorded_at = int(time.time())
-                chain = fingerprint([seq, prev, digest, recorded_at])
-                self.db.execute("INSERT INTO shared_gate_audit VALUES (?,?,?,?,?,?,?)",
-                                (seq, receipt["request_id"], prev, digest, recorded_at, chain, encode(receipt)))
+            yield
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
             raise
+
+    def _record(self, receipt):
+        """Record a receipt only from a trusted evaluator within its transaction."""
+        require(self.db.in_transaction, "Audit recording requires a transaction.")
+        digest = fingerprint(receipt)
+        old = self.db.execute("SELECT * FROM shared_gate_audit WHERE request_id=?",
+                              (receipt["request_id"],)).fetchone()
+        if old:
+            require(old["receipt_sha256"] == digest and old["receipt"] == encode(receipt),
+                    "Logical request ID was reused with a different decision; use a new attempt ID.")
+            chain, seq, recorded_at = old["chain_sha256"], old["seq"], old["recorded_at"]
+        else:
+            last = self.db.execute("SELECT seq,chain_sha256 FROM shared_gate_audit ORDER BY seq DESC LIMIT 1").fetchone()
+            seq, prev = (last["seq"] + 1, last["chain_sha256"]) if last else (1, ZERO)
+            recorded_at = int(time.time())
+            chain = fingerprint([seq, prev, digest, recorded_at])
+            self.db.execute("INSERT INTO shared_gate_audit VALUES (?,?,?,?,?,?,?)",
+                            (seq, receipt["request_id"], prev, digest, recorded_at, chain, encode(receipt)))
         return {"receipt": receipt, "receipt_sha256": digest, "audit_sequence": seq,
                 "audit_recorded_at": recorded_at, "audit_chain_sha256": chain}
+
+    def evaluate(self, request, evidence, expected_policy_digest, **kwargs):
+        receipt = evaluate_shadow(request, evidence, expected_policy_digest, **kwargs)
+        with self.transaction():
+            return self._record(receipt)
 
     def verify(self, expected_tail=None):
         seq, previous = 0, ZERO
