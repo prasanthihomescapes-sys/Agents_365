@@ -12,10 +12,11 @@ import time
 from pathlib import Path
 
 from core import fingerprint
+from studio_builder_context import ContextError, project
 from studio_packet_verify import InvalidPacket, is_digest, load_packet
 from studio_work_order import REPOSITORY, WorkOrderError, allowed, check, draft
 
-VERSION = "studio-builder-handoff-v1"
+VERSION = "studio-builder-handoff-v2"
 MAX_PATCH = 256 * 1024
 
 
@@ -40,14 +41,10 @@ def prepare_builder(repo, packet, order, approved_order_digest, paths):
     require(expected["work_order"] == order, "Work order does not match the trusted source checkout.")
     paths = allowed(paths)
     require(set(paths) <= set(order["allow_paths"]), "Child file scope must be a subset of its parent.")
-    brief = packet["request"]
+    context = project(repo, packet, order, paths, MAX_PATCH)
     contract = {
-        "version": VERSION, "role": "software_engineer", "repository": REPOSITORY,
-        "base_commit": order["base_commit"], "base_tree": order["base_tree"], "job_id": order["job_id"],
-        "allow_paths": paths, "expires_at": end, "effect": "produce_patch_draft_only",
-        "allowed_artifact": "unified_diff", "max_patch_bytes": MAX_PATCH,
-        "tool_execution_authorized": False, "network_authorized": False, "release_authorized": False,
-        "goal": brief["goal"], "acceptance_criteria": brief["criteria"], "constraints": brief["constraints"],
+        "version": VERSION, "role": "software_engineer", "context": context,
+        "context_sha256": fingerprint(context),
     }
     return {"status": "builder_contract_draft", "contract": contract, "contract_sha256": fingerprint(contract),
             "release_authorized": False}
@@ -99,13 +96,13 @@ def private_jobs(path, source):
     return root
 
 
-def safe_readback(repo, packet, order, approved_order_digest, expected_paths, child_digest, patch_digest):
+def safe_readback(repo, packet, order, approved_order_digest, expected_paths, child_digest, context_digest, patch_digest):
     scope = check(repo, packet, order, approved_order_digest)
     require(sorted(row["path"] for row in scope["observed"]) == expected_paths,
             "Staged paths do not match the approved child patch.")
     return {
         "status": "local_candidate_ready_for_independent_verification",
-        "contract_sha256": child_digest, "patch_sha256": patch_digest,
+        "contract_sha256": child_digest, "context_sha256": context_digest, "patch_sha256": patch_digest,
         "candidate_sha256": scope["candidate_sha256"], "base_commit": scope["base_commit"],
         "paths": expected_paths, "tests_ran": False, "release_authorized": False,
     }
@@ -116,10 +113,15 @@ def stage_builder_patch(repo, jobs_root, packet, order, approved_order_digest, c
     require(isinstance(contract, dict) and is_digest(approved_contract_digest)
             and hmac.compare_digest(fingerprint(contract), approved_contract_digest),
             "The separately pinned child contract digest does not match.")
-    expected = prepare_builder(repo, packet, order, approved_order_digest, contract.get("allow_paths"))
-    require(expected["contract"] == contract, "Child contract is stale or does not match its approved parent.")
+    require(contract.get("version") == VERSION, "Refresh any legacy contract before staging a patch.")
+    context = contract.get("context")
+    require(isinstance(context, dict) and isinstance(context.get("authority"), dict),
+            "Child contract requires separate authority, task, and evidence layers.")
+    authority = context["authority"]
+    expected = prepare_builder(repo, packet, order, approved_order_digest, authority.get("allow_paths"))
+    require(expected["contract"] == contract, "Child context is stale or does not match its approved parent.")
     paths = touched_paths(repo, patch)
-    require(set(paths) <= set(contract["allow_paths"]), "Patch touches files outside the child contract.")
+    require(set(paths) <= set(authority["allow_paths"]), "Patch touches files outside the child contract.")
     source = Path(repo).resolve()
     patch_digest = hashlib.sha256(patch).hexdigest()
     root = private_jobs(jobs_root, source)
@@ -138,19 +140,19 @@ def stage_builder_patch(repo, jobs_root, packet, order, approved_order_digest, c
         require(isinstance(existing, dict) and existing.get("patch_sha256") == patch_digest,
                 "This child contract already has a different patch; issue a new work order.")
         current = safe_readback(candidate, packet, order, approved_order_digest, paths,
-                                approved_contract_digest, patch_digest)
+                                approved_contract_digest, contract["context_sha256"], patch_digest)
         require(existing == current, "Recorded candidate no longer matches staged bytes.")
         return {"candidate_path": str(candidate), "receipt": current, "receipt_sha256": fingerprint(current),
                 "reused_staged_candidate": True}
 
     bounded_git(source, "clone", "--quiet", "--local", "--no-hardlinks", "--no-checkout", "--template=",
                 "--", str(source), str(candidate))
-    bounded_git(candidate, "checkout", "--quiet", "--detach", contract["base_commit"])
+    bounded_git(candidate, "checkout", "--quiet", "--detach", authority["base_commit"])
     bounded_git(candidate, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
     bounded_git(candidate, "apply", "--check", "--index", "-", patch=patch)
     bounded_git(candidate, "apply", "--index", "-", patch=patch)
     receipt = safe_readback(candidate, packet, order, approved_order_digest, paths,
-                            approved_contract_digest, patch_digest)
+                            approved_contract_digest, contract["context_sha256"], patch_digest)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=job, delete=False) as output:
         json.dump(receipt, output, indent=2)
         output.flush()
@@ -191,7 +193,7 @@ def main(argv=None):
             result = stage_builder_patch(args.repo, args.jobs_root, packet, order_file["work_order"],
                                          args.approved_order_digest, child["contract"],
                                          args.approved_contract_digest, patch)
-    except (BuilderError, InvalidPacket, WorkOrderError) as exc:
+    except (BuilderError, ContextError, InvalidPacket, WorkOrderError) as exc:
         print(f"Rejected: {exc}", file=sys.stderr)
         return 1
     except (OSError, ValueError, RecursionError):

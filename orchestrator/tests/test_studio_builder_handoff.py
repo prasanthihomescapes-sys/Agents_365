@@ -58,7 +58,7 @@ class BuilderTests(unittest.TestCase):
 
     def test_child_is_narrower_and_never_grants_tools(self):
         record = self.prepare()
-        spec = record["contract"]
+        spec = record["contract"]["context"]["authority"]
         self.assertEqual(spec["allow_paths"], [ONE])
         self.assertEqual(spec["expires_at"], self.order["work_order"]["expires_at"])
         self.assertNotIn("work_order_sha256", spec)
@@ -81,7 +81,7 @@ class BuilderTests(unittest.TestCase):
         child = self.prepare()
         with self.assertRaisesRegex(BuilderError, "outside the child"):
             self.stage(child, change(TWO))
-        child["contract"]["allow_paths"].append(TWO)
+        child["contract"]["context"]["authority"]["allow_paths"].append(TWO)
         with self.assertRaisesRegex(BuilderError, "digest"):
             self.stage(child, change(TWO))
         self.assertFalse(self.jobs.exists())

@@ -51,7 +51,13 @@ def verify(image_id, base_image, base_id):
                         child["contract"], child["contract_sha256"], patch)
         staged = stage_builder_patch(*builder_args)
         replay_staged = stage_builder_patch(*builder_args)
-        if (replay_staged["receipt_sha256"] != staged["receipt_sha256"]
+        context = child["contract"]["context"]
+        if (set(context["authority"]["allow_paths"]) != {PATH}
+                or context["task"]["classification"] != "untrusted_task_data"
+                or context["evidence"]["base_source_refs"] != [
+                    {"path": PATH, "state": "absent_at_base", "blob_oid": None}]
+                or staged["receipt"]["context_sha256"] != child["contract"]["context_sha256"]
+                or replay_staged["receipt_sha256"] != staged["receipt_sha256"]
                 or replay_staged["reused_staged_candidate"] is not True
                 or git(repo, "status", "--porcelain")):
             raise RuntimeError("Builder replay or clean-source boundary did not hold.")
@@ -83,6 +89,7 @@ def verify(image_id, base_image, base_id):
             "image_recipe_sha256": sha(ROOT / "scripts/studio-ci/Dockerfile"),
             "required_modules": list(STUDIO_TESTS), "minimum_tests": MIN_STUDIO_TESTS,
             "builder_receipt": staged["receipt"], "builder_receipt_sha256": staged["receipt_sha256"],
+            "builder_context_version": context["version"],
             "builder_replayed_without_restaging": True,
             "verification": handoff["verification"], "review_handoff": handoff["audit"],
             "review_state": handoff["status"], "replayed_without_rerun": True,

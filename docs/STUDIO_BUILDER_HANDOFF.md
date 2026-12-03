@@ -5,6 +5,24 @@ the controller delegate **only draft creation** to a software-engineer
 role. It does not start a model, run candidate code, write upstream Git,
 or authorize a release.
 
+## Three-layer builder context
+
+- **Authority:** immutable, parent-approved repo, base, file allowlist,
+  expiry and draft-patch-only capability. Tool execution, network access
+  and release authority are false. The draft task cannot amend these.
+- **Task:** the minimum goal, acceptance criteria and constraints, labelled
+  untrusted data. Instruction-like strings inside this layer remain data.
+- **Evidence:** blob IDs for the exact selected files at the frozen base
+  (or explicit absence), plus the requirements and architecture receipt
+  hashes. It carries no raw source, whole planning packet, or operator
+  approval digests.
+
+The controller recomputes all three layers from the verified parent before
+staging, then binds the context digest into the candidate receipt. Editing
+and rehashing a projection cannot make it match the approved source. Earlier
+v1 builder contracts remain historical artifacts; prepare a v2 contract
+before new staging. This is a context boundary, not a durable memory store.
+
 ## Control flow
 
 1. From a clean checkout of the approved revision, prepare a child contract

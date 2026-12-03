@@ -77,7 +77,7 @@ writeable temporary scratch. It also verifies valid syntax, refusal of a
 changed candidate under stale approval, and failure of invalid syntax.
 Receipts are uploaded for the exact CI run. These checks do not certify a production worker. A separate CI job executes
 the dependency-bearing `studio-unit` profile against the exact feature-branch
-snapshot plus a synthetic staged marker. It requires the eight named Studio
+snapshot plus a synthetic staged marker. It requires the nine named Studio
 test modules and rejects an empty module, skips, failures, or a total below
 the minimum in the versioned profile.
 
@@ -96,3 +96,5 @@ The version-3 profile includes the [shared-gate shadow and audit tests](STUDIO_S
 The version-4 Studio profile includes the [bound review handoff and replay checks](STUDIO_REVIEW_HANDOFF.md).
 
 The version-5 profile exercises the [narrow builder contract and local staging](STUDIO_BUILDER_HANDOFF.md) before the same independently isolated review.
+
+The version-6 profile checks the three-layer context digest before binding the staged candidate to the review.
