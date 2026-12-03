@@ -50,3 +50,33 @@ trusted local pilot, not tenant authentication or a persistent web login.
 The app remains synchronous; it does not add a background worker or promise
 live progress. Operators remain responsible for retaining and cleaning up
 local records under their chosen storage directory.
+
+## Review an interrupted job
+
+Run the local status command with `--recovery` to include a read-only recovery
+report. It reads the role prefix and attempt records from one SQLite snapshot.
+
+```sh
+python orchestrator/studio_run_status.py --root /path/to/local/studio --job FULL_JOB_ID --recovery
+```
+
+- **Observe:** an active lease or a never-claimed queue item is not a signal to
+  start another copy.
+- **Hold for missing or inconsistent evidence:** a job was not observed, the
+  next task was not recorded, or the required plan and audit records do not
+  verify. The report identifies what's missing instead of guessing.
+- **Hold for reconciliation:** an expired lease or a recorded attempt without a
+  verified seal requires review. The report lists verified operation phases
+  only for the exact attempt and its matching frozen draft-only plan. A
+  completion event does not prove a durable result or authorize a retry.
+- **Manual review of an unsealed draft:** existing output checks pass, but the
+  required seal is still missing. This report never creates or substitutes
+  that seal.
+- **Nothing to recover:** all recorded roles were verified. This is not release
+  approval.
+
+The report always denies retry, resume, dispatch and release authority. It
+does not mutate tasks or receipts, read other jobs, or guarantee what happened
+outside the local ledger. For unattended use, exit 2 means the run is not
+verified complete; interpret the structured status rather than treating it as
+proof of failure or permission to retry.

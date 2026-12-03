@@ -10,7 +10,7 @@ import time
 
 from jsonschema import ValidationError, validate
 
-from core import Orchestrator, encode, fingerprint
+from core import POLICY_VERSION, Orchestrator, encode, fingerprint
 from engineering_roles import FIXTURE, INTAKE, ROLE_SETS, studio_registry
 from engineering_studio import evidence
 
@@ -45,6 +45,10 @@ def result(state, reason, *, sealed=(), active=None, count=None):
 
 
 def status(root, job_id):
+    return read_snapshot(root, job_id, include_recovery=False)
+
+
+def read_snapshot(root, job_id, *, include_recovery):
     if not isinstance(job_id, str) or not JOB.fullmatch(job_id):
         return result("unverifiable", "invalid_job_id")
     try:
@@ -62,7 +66,7 @@ def status(root, job_id):
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("BEGIN")
-            return snapshot(db, job_id, time.time())
+            return snapshot(db, job_id, time.time(), include_recovery=include_recovery)
     except Unverified:
         return result("unverifiable", "inconsistent_job_evidence")
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RuntimeError, ValidationError):
@@ -80,7 +84,7 @@ def identity(payload, job_id):
     return versions[0]
 
 
-def snapshot(db, job_id, now):
+def snapshot(db, job_id, now, *, include_recovery=False):
     local = db.execute("SELECT slot,client FROM identity LIMIT 2").fetchall()
     require([tuple(row) for row in local] == [(1, "engineering-studio")])
     limit = max(map(len, ROLE_SETS.values())) + 1
@@ -116,7 +120,10 @@ def snapshot(db, job_id, now):
                 state, reason = "unverified", "role_receipt_missing"
             else:
                 raise Unverified()
-            return result(state, reason, sealed=sealed, active=role, count=len(roles))
+            view = result(state, reason, sealed=sealed, active=role, count=len(roles))
+            if include_recovery and state not in ("running",) and not (state == "queued" and task["attempts"] == 0):
+                view["recovery"] = inspect_attempt(view, verifier, role, dict(task), payload, version)
+            return view
         row = by_role[role]
         require(row["task_id"] == task["id"])
         try:
@@ -132,12 +139,96 @@ def snapshot(db, job_id, now):
                   active=roles[len(sealed)], count=len(roles))
 
 
+def recommendation(disposition, *, missing=(), observed=(), attempt=None):
+    return {"disposition": disposition, "missing_evidence": list(missing),
+            "verified_operation_phases": list(observed), "attempt": attempt}
+
+
+def inspect_attempt(view, verifier, role, task, payload, version):
+    attempt = task["attempts"]
+    base_missing = ["sealed_role_receipt"]
+    if type(attempt) is not int or attempt < 1:
+        return recommendation("hold_for_missing_evidence", missing=["attempt_plan", *base_missing])
+    key = (task["id"], attempt)
+    db = verifier.db
+    try:
+        plan = db.execute("SELECT * FROM attempt_plans WHERE task_id=? AND attempt=?", key).fetchone()
+        if not plan:
+            return recommendation("hold_for_missing_evidence", missing=["attempt_plan", *base_missing], attempt=attempt)
+        frozen = json.loads(plan["plan"])
+        agent = f"studio.{role}@1"
+        contract = verifier.registry.entries[agent][0]
+        identity = f"engineering-studio/{agent}"
+        require(fingerprint(frozen) == plan["plan_hash"] and plan["agent_identity"] == identity
+                and frozen["task"] == task["id"] and frozen["attempt"] == attempt
+                and frozen["agent_identity"] == identity and frozen["input_hash"] == task["input_hash"]
+                and frozen["contract_hash"] == fingerprint(contract.manifest())
+                and frozen["rubric_version"] == contract.rubric_version
+                and frozen["policy_version"] == POLICY_VERSION
+                and attempt <= contract.max_attempts == frozen["max_attempts"]
+                and verifier.adapter_generation(agent) == (True, frozen["adapter_generation"])
+                and frozen["steps"] == ["execute"] and frozen["effects"] == ["draft"])
+        # Scope to this exact task and attempt in the same read transaction.
+        recorded = db.execute(
+            "SELECT event,details FROM events WHERE event IN ('plan_frozen','operation') "
+            "AND json_extract(details,'$.task')=? AND json_extract(details,'$.attempt')=? ORDER BY id LIMIT 5", key
+        ).fetchall()
+        if not recorded:
+            return recommendation("hold_for_missing_evidence", missing=["plan_audit_event", *base_missing], attempt=attempt)
+        first = json.loads(recorded[0]["details"])
+        require(recorded[0]["event"] == "plan_frozen" and first["plan_hash"] == plan["plan_hash"]
+                and first["agent_identity"] == identity)
+        phases = []
+        for row in recorded[1:]:
+            operation = json.loads(row["details"])
+            require(row["event"] == "operation" and operation["agent_identity"] == identity
+                    and operation["step"] == "execute")
+            phases.append(operation["phase"])
+        require(phases in ([], ["started"], ["started", "completed"], ["started", "failed"]))
+        if view["status"] == "unverified":
+            # An existing review-state output can be independently inspected,
+            # but no seal is created and no operator action is granted here.
+            evidence(verifier, role, task, payload, version)
+            return recommendation("manual_review_of_unsealed_draft", missing=base_missing,
+                                  observed=phases, attempt=attempt)
+        unresolved = (["operation_trace_not_recorded"] if not phases else
+                      ["operation_completion_not_recorded"] if phases == ["started"] else [])
+        if view["status"] == "interrupted":
+            unresolved.append("durable_role_outcome")
+        return recommendation("hold_for_reconciliation", missing=[*unresolved, *base_missing],
+                              observed=phases, attempt=attempt)
+    except (sqlite3.Error, ValueError, KeyError, TypeError, IndexError, AttributeError,
+            RuntimeError, ValidationError):
+        return recommendation("hold_for_inconsistent_evidence",
+                              missing=["verified_attempt_provenance", *base_missing], attempt=attempt)
+
+
+def recovery_report(root, job_id):
+    view = read_snapshot(root, job_id, include_recovery=True)
+    recovery = view.pop("recovery", None)
+    if recovery is None:
+        fallbacks = {
+            "roles_verified": ("nothing_to_recover", []),
+            "running": ("observe_active_lease", []),
+            "queued": ("observe_existing_queue", []),
+            "not_observed": ("hold_for_missing_evidence", [view["reason"]]),
+            "waiting_for_evidence": ("hold_for_missing_evidence", ["next_role_task"]),
+            "unverifiable": ("hold_for_inconsistent_evidence", ["verified_job_provenance"]),
+        }
+        disposition, missing = fallbacks.get(view["status"], ("hold_for_missing_evidence", [view["reason"]]))
+        recovery = recommendation(disposition, missing=missing)
+    return {**view, "recovery": {**recovery, "last_verified_role":
+                               view["verified_roles"][-1] if view["verified_roles"] else None,
+                               "retry_authorized": False, "resume_authorized": False,
+                               "dispatch_authorized": False}}
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, help="Existing local Studio data directory")
     parser.add_argument("--job", required=True, help="Full 64-character Studio job ID")
+    parser.add_argument("--recovery", action="store_true", help="Show read-only recovery evidence and holds")
     args = parser.parse_args(argv)
-    report = status(args.root, args.job)
+    report = recovery_report(args.root, args.job) if args.recovery else status(args.root, args.job)
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "roles_verified" else 2
 
