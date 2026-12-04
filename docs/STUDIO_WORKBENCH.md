@@ -249,3 +249,21 @@ python orchestrator/studio_revision_evidence.py agents365-revision-evidence.json
 The verifier checks the package and cross-cycle links. It does not recheck
 the patches, authenticate a signer, evaluate candidate behavior, or grant
 any approval. A valid file is historical review evidence only.
+
+### Run independent QA on the Builder's patch
+
+After the offline Builder stages a patch, prepare a separately approved
+`studio-unit` capsule using the [isolated verifier workflow](STUDIO_VERIFICATION_RUNNER.md).
+The operator must review the staged candidate and retain the capsule SHA-256
+separately. Set the absolute capsule-envelope path in
+`AGENTS365_STUDIO_QA_CAPSULE` and the retained digest in
+`AGENTS365_STUDIO_QA_CAPSULE_SHA256` on the trusted localhost server.
+
+With the same staged candidate visible, select **Run independent QA**.
+Studio runs the fixed test suite in the configured local Docker image. It
+doesn't use a model, accept commands from the brief, or run candidate code on
+the host if Docker is unavailable. No tests start on page load. The result
+appears beside the patch and can be downloaded; it binds the Builder receipt,
+candidate, capsule, and observed test output fingerprint. A failed suite is
+not a pass. A changed or expired approval withholds both the action and its
+old result. Studio does not merge, deploy, or grant release approval.

@@ -22,6 +22,7 @@ from studio_review_feedback import (
 )
 from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
+from studio_team_qa import execute_qa, load_capsule, ready_for_qa
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
@@ -157,10 +158,12 @@ def render_replay(packet, handoff):
     saved_key = "studio_offline_replay_result"
     if not path and not digest:
         st.session_state.pop(saved_key, None)
+        st.session_state.pop("studio_qa_result", None)
         return False
     st.subheader("Build candidate")
     if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
         st.session_state.pop(saved_key, None)
+        st.session_state.pop("studio_qa_result", None)
         st.warning("Offline replay requires Studio to bind to localhost.")
         return True
     try:
@@ -169,6 +172,7 @@ def render_replay(packet, handoff):
         ready = None
     if not ready:
         st.session_state.pop(saved_key, None)
+        st.session_state.pop("studio_qa_result", None)
         st.warning("No matching approved offline replay. Nothing was staged from this view.")
         return True
 
@@ -185,14 +189,59 @@ def render_replay(packet, handoff):
             view = inspect_record(result["review_record"], packet)
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             st.session_state.pop(saved_key, None)
+            st.session_state.pop("studio_qa_result", None)
             st.warning("The staged candidate changed or expired. Preview withheld.")
         else:
             st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
             st.subheader("Staged candidate")
             show_candidate(view)
+            render_independent_qa(result["review_record"], packet)
             render_revision_evidence(ready, result["review_record"], packet)
             render_review_feedback(ready, result["review_record"], packet)
     return True
+
+
+def render_independent_qa(record, packet):
+    st.subheader("Independent QA")
+    key = "studio_qa_result"
+    path = os.environ.get("AGENTS365_STUDIO_QA_CAPSULE")
+    digest = os.environ.get("AGENTS365_STUDIO_QA_CAPSULE_SHA256")
+    if not path and not digest:
+        st.session_state.pop(key, None)
+        st.caption("No separate QA approval configured. Tests have not run.")
+        return
+    try:
+        capsule = load_capsule(path, digest) if path and digest else None
+        if not capsule or capsule.get("profile") != "studio-unit":
+            raise ValueError("An approved Studio unit-test capsule is required.")
+        run_id = ready_for_qa(record, packet, capsule, digest)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        st.session_state.pop(key, None)
+        st.warning("QA unavailable for this patch. Check the separate approval, scope, and expiry.")
+        return
+    saved = st.session_state.get(key)
+    if saved and saved[0] != run_id:
+        st.session_state.pop(key, None)
+        saved = None
+    if saved is None and st.button("Run independent QA", key="studio_run_independent_qa"):
+        try:
+            with st.spinner("Running fixed Studio tests in isolation…"):
+                result = execute_qa(record, packet, capsule, digest)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            st.error("QA did not complete. Verify the approved local Docker runner before retrying. No pass recorded.")
+            return
+        st.session_state[key] = saved = (run_id, result)
+    if saved is None:
+        return
+    result = saved[1]
+    if result["status"] == "verification_passed" and result["test_suite_passed"] is True:
+        st.success("Independent Studio test suite passed for this patch.")
+    else:
+        st.error("Independent Studio tests failed. This patch has not passed QA.")
+    st.text("Test output SHA-256: " + result["output_sha256"])
+    st.caption("This result does not approve release.")
+    st.download_button("Download QA result", json.dumps(result, indent=2),
+                       file_name="agents365-qa-result.json", mime="application/json", on_click="ignore")
 
 
 def render_revision_evidence(ready, record, packet):
@@ -348,7 +397,7 @@ with st.form("engineering_brief"):
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 def clear_review():
     for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job",
-                "studio_revision_parent"):
+                "studio_revision_parent", "studio_qa_result"):
         st.session_state.pop(key, None)
 
 
@@ -454,6 +503,7 @@ if handoff:
 else:
     st.session_state.pop("studio_offline_replay_result", None)
     st.session_state.pop("studio_repository_order", None)
+    st.session_state.pop("studio_qa_result", None)
     with st.expander("Engineering team"):
         for label in CATALOG.values():
             st.text(label)

@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "orchestrator"))
 
 from core import fingerprint
+from studio_candidate_preview import prepare_record
+from studio_team_qa import execute_qa
 from engineering_roles import normalize
 from engineering_studio import run_studio
 from studio_application_gate import ApplicationBlocked, LIVE, REVIEW, VERSION as APPLICATION_VERSION, assess
@@ -21,7 +23,7 @@ from studio_review_handoff import review_handoff
 from studio_rollback_rehearsal import SCENARIOS as ROLLBACK_SCENARIOS, VERSION as ROLLBACK_VERSION, exercise
 from studio_shared_gates import AuditLedger, BOUND_POLICY_VERSION, policy_document
 from studio_simulated_capability import CapabilityBlocked, issue, simulate
-from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare, run
+from studio_verification_runner import MIN_STUDIO_TESTS, STUDIO_TESTS, prepare
 from studio_work_order import REPOSITORY, draft
 
 PATH = "orchestrator/studio_ci_evidence_summary.py"
@@ -122,10 +124,12 @@ def verify(image_id, base_image, base_id):
         if capsule["capsule"]["candidate_sha256"] != staged["receipt"]["candidate_sha256"]:
             raise RuntimeError("The verification capsule does not bind the staged builder artifact.")
         task_rules = prepare(repo, packet, work["work_order"], approved, image_id, "studio-dogfood")
-        behavior = run(repo, packet, work["work_order"], task_rules["capsule"], task_rules["capsule_sha256"])
+        record = json.loads(prepare_record(packet, work, staged, approved, staged["receipt_sha256"]))
+        behavior = execute_qa(record, packet, task_rules["capsule"], task_rules["capsule_sha256"])
         if (behavior["status"] != "verification_passed" or behavior["exit_code"] != 0
                 or behavior["profile"] != "studio-dogfood" or behavior["capsule_sha256"] != task_rules["capsule_sha256"]
                 or behavior["candidate_sha256"] != capsule["capsule"]["candidate_sha256"]
+                or behavior["builder_receipt_sha256"] != staged["receipt_sha256"]
                 or behavior["release_authorized"] is not False):
             raise RuntimeError("The five isolated dogfood checks did not pass for the approved candidate.")
         ledger = AuditLedger(root / "review-audit.sqlite")

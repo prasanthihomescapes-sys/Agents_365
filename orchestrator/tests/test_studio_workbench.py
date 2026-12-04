@@ -23,6 +23,7 @@ from studio_replay_workbench import verified_replay
 from studio_review_feedback import prepare_revision_intake, revision_draft
 from studio_workbench import meeting_demo
 from studio_work_order import draft
+from studio_verification_runner import RunnerError, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -495,6 +496,48 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertTrue(any("staged for review" in msg.value for msg in app.success))
                 first = app.session_state["studio_offline_replay_result"]
                 self.assertFalse(first["review_record"]["receipt"]["release_authorized"])
+
+                record = first["review_record"]
+                capsule = prepare(Path(record["candidate_path"]), packet, order["work_order"],
+                                  order["work_order_sha256"], "sha256:" + "1" * 64, "studio-unit")
+                qa_config = root / "qa-capsule.json"
+                qa_config.write_text(json.dumps(capsule))
+                qa_settings = {"AGENTS365_STUDIO_QA_CAPSULE": str(qa_config),
+                               "AGENTS365_STUDIO_QA_CAPSULE_SHA256": capsule["capsule_sha256"]}
+                qa_key = "studio_run_independent_qa"
+                with patch.dict(os.environ, qa_settings):
+                    with patch("studio_team_qa.run", side_effect=RunnerError("no runner")) as engine:
+                        app.button(key="studio_refresh_status").click().run()
+                        engine.assert_not_called()
+                        app.button(key=qa_key).click().run()
+                        engine.assert_called_once()
+                    self.assertTrue(any("QA did not complete" in x.value for x in app.error))
+
+                    template = {"capsule_sha256": capsule["capsule_sha256"],
+                                "candidate_sha256": record["receipt"]["candidate_sha256"],
+                                "output_sha256": "a" * 64, "release_authorized": False,
+                                "test_suite_passed": False, "status": "verification_failed"}
+                    with patch("studio_team_qa.run", return_value=template) as engine:
+                        app.button(key=qa_key).click().run()
+                        engine.assert_called_once()
+                        self.assertTrue(any("Independent Studio tests failed" in x.value for x in app.error))
+                        app.button(key="studio_refresh_status").click().run()
+                        engine.assert_called_once()
+                        self.assertFalse(any(x.key == qa_key for x in app.button))
+                    with patch.dict(os.environ, {"AGENTS365_STUDIO_QA_CAPSULE_SHA256": "a" * 64}):
+                        app.button(key="studio_refresh_status").click().run()
+                        self.assertTrue(any("QA unavailable for this patch" in x.value for x in app.warning))
+                        self.assertFalse(any(x.key == qa_key for x in app.button))
+                    app.button(key="studio_refresh_status").click().run()
+                    with patch("studio_team_qa.run",
+                               return_value={**template, "status": "verification_passed", "test_suite_passed": True}):
+                        app.button(key=qa_key).click().run()
+                    self.assertTrue(any("Independent Studio test suite passed" in x.value for x in app.success))
+                    result = app.session_state["studio_qa_result"][1]
+                    self.assertEqual(record["receipt_sha256"], result["builder_receipt_sha256"])
+                    self.assertIs(result["release_authorized"], False)
+                app.button(key="studio_refresh_status").click().run()
+                self.assertNotIn("studio_qa_result", app.session_state)
 
                 note = "Add an example for a missing owner."
                 receipt = first["review_record"]["receipt_sha256"]
