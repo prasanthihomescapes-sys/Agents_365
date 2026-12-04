@@ -101,3 +101,34 @@ The text captures the current render, not a live decision record. Refresh the
 Studio before exporting if evidence may have changed. Before making a decision,
 the reviewer should recheck the exact candidate and source. Passing every test
 does not grant execution or release approval; Studio does not send the summary.
+
+## Draft a repository work order
+
+For local Agents_365 development, an operator can enable the draft-only
+**Repository work order** panel:
+
+```sh
+export AGENTS365_STUDIO_REPOSITORY=/absolute/path/to/a/clean/Agents_365/checkout
+export AGENTS365_STUDIO_ALLOWED_PATHS=orchestrator/example.py,docs/example.md
+python -m streamlit run studio_app.py --server.address 127.0.0.1
+```
+
+The operator chooses the checkout and exact file list, not the person
+submitting the brief. Submit a non-fictional engineering review, then click
+**Draft repository work order**. The download binds the verified packet to
+the checkout's repository, exact commit and tree, allowed files, and a
+30-minute expiry. It is compatible with the existing
+[work-order](STUDIO_WORK_ORDERS.md) and
+[builder handoff](STUDIO_BUILDER_HANDOFF.md) commands. It does not contain
+the local checkout path or authorize work by itself.
+
+Studio only reads local Git metadata. It withholds a draft when the
+checkout is dirty or changed, the scope or review does not match, or the
+draft has expired. Refresh status before review. A previously downloaded
+file is a snapshot; the separate builder gate still revalidates the
+current checkout and requires a human-held approval digest. Studio does
+not stage code, execute a builder, run repository tests, or push.
+
+The full role-planning flow is used, but its receipts remain planning
+evidence. This step connects planning to a real scope; it does not prove
+that all engineering agents execute their roles independently.

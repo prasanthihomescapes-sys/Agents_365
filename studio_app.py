@@ -14,6 +14,7 @@ from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_run_status import review_snapshot
+from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
@@ -118,6 +119,49 @@ def render_acceptance(handoff):
     return "verified", results
 
 
+def render_repository_order(packet, handoff):
+    st.subheader("Repository work order")
+    try:
+        scope = configured_scope(os.environ)
+    except (ValueError, OSError, RuntimeError):
+        st.session_state.pop("studio_repository_order", None)
+        st.warning("The operator-configured repository or file scope is unavailable.")
+        return
+    if scope is None:
+        st.session_state.pop("studio_repository_order", None)
+        st.caption("No local repository scope configured. No work order is available.")
+        return
+
+    st.caption("A read-only draft for human approval. Studio does not stage code, run tests, or push.")
+    if st.button("Draft repository work order", key="studio_order_draft"):
+        st.session_state.pop("studio_repository_order", None)
+        try:
+            order = repository_order(packet, handoff, scope)
+        except (ValueError, OSError):
+            st.error("Could not draft an order. Check the configured repository, clean checkout, and review evidence.")
+        else:
+            st.session_state["studio_repository_order"] = (scope, order)
+    received = st.session_state.get("studio_repository_order")
+    if not received:
+        return
+    pinned_scope, order = received
+    try:
+        if pinned_scope != scope:
+            raise ValueError("Operator scope changed.")
+        order = repository_order(packet, handoff, scope, prior=order)
+    except (ValueError, OSError):
+        st.session_state.pop("studio_repository_order", None)
+        st.warning("The scope, checkout or review changed, or the draft expired. Draft a new work order.")
+        return
+    data = order["work_order"]
+    st.text(f"{data['repository']} @ {data['base_commit']}")
+    st.text("File scope: " + ", ".join(data["allow_paths"]))
+    st.caption("Approval is not recorded here. Review and retain the approved digest separately.")
+    st.code(order["work_order_sha256"], language=None)
+    st.download_button("Download draft work order", json.dumps(order, indent=2),
+                       file_name="agents365-work-order.json", mime="application/json")
+
+
 graph_mode = st.checkbox("Use LangGraph role routing", help="Uses the same evidence and approval rules.")
 
 with st.form("engineering_brief"):
@@ -132,6 +176,7 @@ with st.form("engineering_brief"):
 
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 if submitted or fixture:
+    st.session_state.pop("studio_repository_order", None)
     st.session_state.pop("studio_result", None)
     st.session_state.pop("studio_job", None)
     try:
@@ -213,7 +258,9 @@ if handoff:
         st.caption("Share this snapshot with a reviewer. It does not record or grant approval.")
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
                            file_name="agents365-decision-summary.txt", mime="text/plain")
+        render_repository_order(packet, handoff)
 else:
+    st.session_state.pop("studio_repository_order", None)
     with st.expander("Engineering team"):
         for label in CATALOG.values():
             st.text(label)

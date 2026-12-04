@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 
 from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
+from studio_builder_handoff import bounded_git, prepare_builder
 from studio_run_status import review_snapshot
 from studio_workbench import meeting_demo
 
@@ -22,7 +23,8 @@ class StudioWorkbenchTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.env = patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": tmp.name,
-                                          "AGENTS365_ACCEPTANCE_RECORD": "", "AGENTS365_ACCEPTANCE_SHA256": ""})
+                                          "AGENTS365_ACCEPTANCE_RECORD": "", "AGENTS365_ACCEPTANCE_SHA256": "",
+                                          "AGENTS365_STUDIO_REPOSITORY": "", "AGENTS365_STUDIO_ALLOWED_PATHS": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -241,6 +243,100 @@ class StudioWorkbenchTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].kwargs["mime"], "text/plain")
         return calls[0].args[1]
+
+    def submit_repo_review(self):
+        app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+        app.checkbox[0].check()
+        app.text_input[0].set_value("Reconcile Studio scope")
+        app.text_area[0].set_value("Resolve the checkout and hand off a bounded Studio work order.")
+        app.text_area[1].set_value("Stay inside the configured repository and file scope.")
+        app.button[0].click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        self.assertTrue(any("15 of 15 roles verified" in x.value for x in app.caption))
+        return app
+
+    def test_repo_order_from_real_workbench_integrates_with_existing_builder_contract(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "pinned base")
+            with patch.dict(os.environ, {"AGENTS365_STUDIO_REPOSITORY": str(repo),
+                                         "AGENTS365_STUDIO_ALLOWED_PATHS": "orchestrator/example.py"}), \
+                    patch("streamlit.download_button", wraps=st.download_button) as downloads:
+                app = self.submit_repo_review()
+                self.assertIsNotNone(app.button(key="studio_order_draft"))
+                downloads.reset_mock()
+                app.button(key="studio_order_draft").click().run()
+                self.assertFalse(app.error)
+                order = self.downloaded_order(downloads)
+                self.assertEqual(order["status"], "draft_requires_operator_digest")
+                self.assertIs(order["release_authorized"], False)
+                work = order["work_order"]
+                self.assertEqual(work["base_commit"], bounded_git(repo, "rev-parse", "HEAD").decode().strip())
+                self.assertEqual(work["allow_paths"], ["orchestrator/example.py"])
+                self.assertNotIn(str(repo), json.dumps(order))
+                packet = app.session_state["studio_result"]
+                # Test-only pin: in actual operation a human verifies and retains it independently.
+                child = prepare_builder(repo, packet, work, order["work_order_sha256"], work["allow_paths"])
+                self.assertFalse(child["contract"]["context"]["authority"]["tool_execution_authorized"])
+                self.assertFalse(child["release_authorized"])
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+
+                downloads.reset_mock()
+                (repo / "untracked").write_text("test only")
+                app.button(key="studio_refresh_status").click().run()
+                self.assertTrue(any("checkout or review changed" in x.value for x in app.warning))
+                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+
+                (repo / "untracked").unlink()
+                downloads.reset_mock()
+                app.button(key="studio_order_draft").click().run()
+                renewed = self.downloaded_order(downloads)
+                downloads.reset_mock()
+                with patch("studio_work_order_ui.time.time", return_value=renewed["work_order"]["expires_at"]):
+                    app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+
+                downloads.reset_mock()
+                app.button(key="studio_order_draft").click().run()
+                self.downloaded_order(downloads)
+                downloads.reset_mock()
+                with patch.dict(os.environ, {"AGENTS365_STUDIO_ALLOWED_PATHS": "orchestrator/other.py"}):
+                    app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+
+                downloads.reset_mock()
+                app.button(key="studio_order_draft").click().run()
+                self.downloaded_order(downloads)
+                downloads.reset_mock()
+                app.text_input[0].set_value("Different brief")
+                app.button[0].click().run()
+                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+                app.button[1].click().run()
+                self.assertNotIn("Repository work order", [x.value for x in app.subheader])
+
+    def test_wrong_or_absent_repository_configuration_cannot_draft_work(self):
+        app = self.submit_repo_review()
+        self.assertTrue(any("No local repository scope configured" in x.value for x in app.caption))
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/example/unapproved.git")
+            with patch.dict(os.environ, {"AGENTS365_STUDIO_REPOSITORY": str(repo),
+                                         "AGENTS365_STUDIO_ALLOWED_PATHS": "studio_app.py"}):
+                app.button(key="studio_refresh_status").click().run()
+                app.button(key="studio_order_draft").click().run()
+            self.assertTrue(any("Could not draft an order" in x.value for x in app.error))
+            self.assertFalse(any(x.label == "Download draft work order" for x in app.get("download_button")))
+
+    def downloaded_order(self, downloads):
+        calls = [call for call in downloads.call_args_list if call.args[0] == "Download draft work order"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].kwargs["mime"], "application/json")
+        return json.loads(calls[0].args[1])
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
