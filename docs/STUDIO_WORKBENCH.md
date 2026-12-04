@@ -137,21 +137,20 @@ that all engineering agents execute their roles independently.
 
 After the scoped builder or offline replay stages a patch, a local operator
 can show it beside its exact engineering review. Retain the original work
-order and scoped staging output. Assemble this local record from those files:
+order, exact review packet, and scoped staging output. With the separately
+reviewed digests, create Studio's record in one local command:
 
-```text
-version: studio-candidate-preview-v1
-work_order: the original work_order object
-work_order_sha256: its independently retained digest
-candidate_path: the staged local checkout path returned by the staging tool
-receipt: the exact receipt object returned by the staging tool
-receipt_sha256: the digest returned with that receipt
+```sh
+python orchestrator/studio_candidate_preview.py packet.json order.json staged.json \
+  --approved-order-digest '<reviewed work-order digest>' \
+  --approved-receipt-digest '<reviewed staging receipt digest>' > candidate-review.json
 ```
 
-Save those six fields as a JSON object. Verify the checkout and evidence, then
-set `AGENTS365_STUDIO_CANDIDATE_RECORD` to the absolute JSON path and
-`AGENTS365_STUDIO_CANDIDATE_SHA256` to the independently reviewed SHA-256 of
-its exact file bytes. Start Studio on localhost and open the matching real
+The command prints the generated record's SHA-256 on standard error. Use the
+JSON only if the command succeeds; a failed redirect can leave an empty file.
+Set `AGENTS365_STUDIO_CANDIDATE_RECORD` to the absolute JSON path and
+`AGENTS365_STUDIO_CANDIDATE_SHA256` to that digest after reviewing it.
+Start Studio on localhost and open the matching real
 brief. The **Staged candidate** panel shows the base, changed paths and the
 current staged diff; it never exposes the local checkout path.
 

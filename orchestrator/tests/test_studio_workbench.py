@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -385,9 +387,18 @@ class StudioWorkbenchTests(unittest.TestCase):
             stage = stage_builder_patch(repo, root / "jobs", packet, order, pin, child["contract"],
                                         child["contract_sha256"], patch_bytes)
             record = root / "candidate.json"
-            raw = json.dumps({"version": "studio-candidate-preview-v1",
-                              "work_order": order, "work_order_sha256": pin,
-                              **{k: stage[k] for k in ("candidate_path", "receipt", "receipt_sha256")}}).encode()
+            for key, value in (("packet", packet), ("order", scope), ("staged", stage)):
+                (root / key).write_text(json.dumps(value), encoding="utf-8")
+            args = [sys.executable, str(ROOT / "orchestrator/studio_candidate_preview.py"),
+                    *(str(root / key) for key in ("packet", "order", "staged")),
+                    "--approved-order-digest", pin, "--approved-receipt-digest", stage["receipt_sha256"]]
+            prepared = subprocess.run(args, capture_output=True, timeout=20, check=True)
+            raw = prepared.stdout
+            self.assertIn(sha256(raw).hexdigest().encode(), prepared.stderr)
+            rejected = subprocess.run([*args[:-1], "0" * 64], capture_output=True, timeout=20)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(rejected.stdout, b"")
+            self.assertIn(b"record withheld", rejected.stderr)
             record.write_bytes(raw)
             settings = {"AGENTS365_STUDIO_CANDIDATE_RECORD": str(record),
                         "AGENTS365_STUDIO_CANDIDATE_SHA256": sha256(raw).hexdigest()}
