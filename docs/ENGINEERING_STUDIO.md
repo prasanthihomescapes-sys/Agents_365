@@ -137,3 +137,18 @@ QA result refers to that snapshot and its approved test capsule. Release consume
 result and rechecks the specialist findings; a passing run is only ready for **human release
 review**, never approved for release. Both routes are read-only at this point and a missing or
 unverified result cannot be promoted. No credential, push, merge, or deployment is granted.
+
+### Rehearse the complete engineering loop
+
+The release CI job runs `scripts/studio_team_dogfood.py` on a disposable checkout of its exact
+commit. It stages an actual Studio change to export the human review handoff and scoped guide,
+example and container artifacts. A bad guide link first stops the work; recorded feedback
+opens a fresh revision with a fresh scoped Builder and QA approval. The revised candidate
+makes all eight pre-QA specialists perform applicable checks. Independent QA runs the fixed
+offline Docker profile on that same revision, followed by Reliability and Release. The
+published CI artifact `studio-team-dogfood.json` records all 15 skill versions, result fingerprints,
+the isolated snapshot, and the disposition. The Builder replay must reuse the same receipt.
+The QA Docker profile and base image pins are unchanged, and the rehearsal does not release
+the patch, grant permissions, or perform external model inference. Without a Docker CLI and
+socket, use `--candidate-only` to verify the revision and pre-QA roles; the report explicitly
+leaves QA, Reliability and Release unobserved.

@@ -24,7 +24,7 @@ from studio_review_feedback import (
 from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
 from studio_release_skills import review_handoff
-from studio_team_qa import execute_qa, load_capsule, ready_for_qa
+from studio_team_qa import load_capsule, ready_for_qa, run_candidate_qa
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
@@ -271,7 +271,8 @@ def render_independent_qa(record, packet, replay):
     if saved is None and st.button("Run independent QA", key="studio_run_independent_qa"):
         try:
             with st.spinner("Running fixed Studio tests in isolation…"):
-                result = execute_qa(record, packet, capsule, digest)
+                result = run_candidate_qa(record, packet, replay, capsule, digest,
+                                          langgraph=replay["langgraph"])
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             st.error("QA did not complete. Verify the approved local Docker runner before retrying. No pass recorded.")
             return

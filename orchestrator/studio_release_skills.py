@@ -4,7 +4,7 @@ from pathlib import Path
 from core import fingerprint
 from studio_candidate_skills import candidate_quality
 from studio_packet_verify import is_digest
-from studio_team_qa import ready_for_qa
+from studio_team_qa import QA_SKILL, ready_for_qa
 from studio_verification_runner import snapshot_digest, snapshot_entries
 from studio_work_order import check
 
@@ -37,7 +37,7 @@ def reconcile(record, packet, replay, capsule, digest, result, run_id):
         status = result["status"]
         code = result["exit_code"]
         output_bytes = result["output_bytes"]
-        if not (result["builder_receipt_sha256"] == record["receipt_sha256"]
+        if not (result["qa_skill"] == QA_SKILL and result["builder_receipt_sha256"] == record["receipt_sha256"]
                 and result["candidate_sha256"] == scope["candidate_sha256"]
                 and result["capsule_sha256"] == digest and result["snapshot_sha256"] == expected
                 and result["profile"] == capsule["profile"] == "studio-unit"

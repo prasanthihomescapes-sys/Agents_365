@@ -1,0 +1,193 @@
+"""Exercise the real Studio role skills against one scoped Agents_365 revision."""
+import argparse
+import difflib
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "orchestrator"))
+
+from core import fingerprint
+from engineering_roles import DATA_TYPE, REVISION_VERSION, ROLES, VERSION, normalize
+from engineering_studio import run_studio
+from studio_build_brief import build_brief
+from studio_builder_handoff import prepare_builder
+from studio_model_replay import Route
+from studio_model_replay_cli import make_plan
+from studio_release_skills import review_handoff
+from studio_replay_workbench import execute_replay, verified_replay
+from studio_review_feedback import prepare_revision_intake, read_feedback_records, revision_draft, save_feedback
+from studio_run_status import review_snapshot
+from studio_team_qa import ready_for_qa, run_candidate_qa
+from studio_verification_runner import prepare
+from studio_work_order import REPOSITORY, draft, git
+
+APP = "studio_app.py"
+GUIDE = "docs/engineering/studio-team-review-guide.md"
+EVENT = "docs/engineering/studio-team-review-example.json"
+CONTAINER = "orchestrator/studio-team-review/Containerfile"
+PATHS = sorted((APP, GUIDE, EVENT, CONTAINER))
+GOAL = "Improve the Studio release-review handoff with a labeled export and a guide for reading its results."
+CRITERIA = ("Export evidence for the human reviewer without granting release permission.\n"
+            "Point the operator to the exact staged source in the guide.\n"
+            "Keep the verification environment pinned and the example event structured.")
+CONSTRAINTS = "Only the approved files, one disposable checkout, no live providers, no publication."
+FEEDBACK = "Correct the guide link so operators can inspect the staged Studio implementation."
+
+
+def need(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def diff(path, before, after):
+    need(before != after, "Candidate file did not change.")
+    change = f"diff --git a/{path} b/{path}\n"
+    if not before:
+        change += "new file mode 100644\n"
+    return change + "".join(difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile=f"a/{path}" if before else "/dev/null", tofile=f"b/{path}"))
+
+
+def patch_for(repo, base_image, *, revised):
+    prior = (repo / APP).read_text()
+    anchor = '    st.caption("This result does not approve release.")\n'
+    need(prior.count(anchor) == 1, "Studio handoff changed; update the frozen product patch.")
+    export = ('    st.download_button("Download human review handoff", json.dumps(handoff, indent=2),\n'
+              '                       file_name="agents365-review-handoff.json", mime="application/json", on_click="ignore")\n')
+    need(export not in prior, "Product patch is already applied.")
+    link = "../../studio_app.py" if revised else "missing-studio-source.md"
+    guide = ("# Review the staged Studio candidate\n\n"
+             f"Open the [Studio implementation]({link}) and compare its findings to the handoff export.\n"
+             "The export only records readiness for review. It cannot approve or deploy a release.\n")
+    return (diff(APP, prior, prior.replace(anchor, export + anchor))
+            + diff(GUIDE, "", guide)
+            + diff(EVENT, "", '{"state":"ready_for_human_review","release_authorized":false}\n')
+            + diff(CONTAINER, "", f"FROM {base_image}\n"))
+
+
+def replay(root, source, packet, changed, plan_root):
+    handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
+    order = draft(source, packet, fingerprint(packet), PATHS, 1200)
+    child = prepare_builder(source, packet, order["work_order"], order["work_order_sha256"], PATHS)
+    route = Route("openai_direct", "offline-team-proof", 256)
+    plan = make_plan(route, child["contract"], child["contract_sha256"])
+    response = root / (packet["job_id"] + ".json")
+    config = root / (packet["job_id"] + "-config.json")
+    raw = json.dumps({"model": route.model, "choices": [{"finish_reason": "stop", "message": {
+        "role": "assistant", "content": json.dumps({"unified_diff": changed})}}]}).encode()
+    response.write_bytes(raw)
+    body = json.dumps({
+        "version": "studio-approved-replay-v1", "source_checkout": str(source),
+        "jobs_root": str(root / "jobs"), "order": order, "child": child,
+        "plan": {"plan": plan, "plan_sha256": fingerprint(plan)},
+        "response_file": str(response), "response_sha256": sha256(raw).hexdigest(),
+    }).encode()
+    config.write_bytes(body)
+    return verified_replay(str(config), sha256(body).hexdigest(), packet, handoff)
+
+
+def prove(root, *, image_id, base_image, candidate_only=False):
+    head = git(ROOT, "rev-parse", "HEAD").decode().strip()
+    source = root / "source"
+    git(ROOT, "clone", "--quiet", "--local", "--no-hardlinks", str(ROOT), str(source))
+    git(source, "checkout", "--quiet", "--detach", head)
+    git(source, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
+    plan_root = root / "plans"
+    fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
+    initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
+    ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
+    bad = execute_replay(ready_bad, initial, langgraph=True)
+    bad_record = bad["review_record"]
+    bad_quality = bad["quality"]
+    need(bad_quality["blocks_qa"] and [row["role"] for row in bad_quality["checks"]
+        if row["status"] == "failed"] == ["docs"], "Broken source link did not block the candidate alone.")
+
+    need(save_feedback(ready_bad, bad_record, initial, FEEDBACK)
+         and not save_feedback(ready_bad, bad_record, initial, FEEDBACK), "Feedback replay was not idempotent.")
+    feedback, = read_feedback_records(ready_bad, bad_record, initial)
+    feedback_pin = feedback["feedback_sha256"]
+    proposed = revision_draft(ready_bad, bad_record, initial, feedback_pin)
+    request = prepare_revision_intake(ready_bad, bad_record, initial, feedback_pin, proposed, fields)
+    revised = run_studio(plan_root, request, version=REVISION_VERSION, langgraph=True)
+    need(revised["job_id"] != initial["job_id"] and proposed["draft"]["execution_authorized"] is False,
+         "The revision did not require a fresh scoped job.")
+    ready_good = replay(root, source, revised, patch_for(source, base_image, revised=True), plan_root)
+    good = execute_replay(ready_good, revised, langgraph=True)
+    record, quality = good["review_record"], good["quality"]
+    need(not quality["blocks_qa"] and all(row["status"] == "passed" for row in quality["checks"]),
+         "Every pre-QA specialist must actually check and pass the revised candidate.")
+    need(record["work_order_sha256"] != bad_record["work_order_sha256"]
+         and quality["candidate_sha256"] != bad_quality["candidate_sha256"],
+         "The revision reused old candidate evidence or authority.")
+    same = execute_replay(ready_good, revised, langgraph=True)
+    need(same["reused"] and same["review_record"] == record
+         and same["dispatch_sha256"] == good["dispatch_sha256"] and not git(source, "status", "--porcelain"),
+         "Builder replay staged twice or changed the source checkout.")
+    observed = {r["role"]: {"skill": r["skill"], "output_sha256": r["output_sha256"]}
+                for r in good["team"]["steps"]}
+    observed.update({r["role"]: {"skill": r["skill"], "output_sha256": fingerprint(r)}
+                     for r in quality["checks"]})
+    report = {"version": "studio-team-dogfood-v1", "base_commit": head, "routing": "langgraph",
+              "blocked_candidate_sha256": bad_quality["candidate_sha256"], "blocked_at": "docs",
+              "feedback_sha256": feedback_pin, "revision_packet_sha256": fingerprint(revised),
+              "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
+              "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False}
+    if candidate_only:
+        return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
+
+    # The corrected candidate alone is eligible. A capsule on the broken branch
+    # must still be unable to invoke QA even if incorrectly presented to the operator.
+    bad_cap = prepare(Path(bad_record["candidate_path"]), initial, bad_record["work_order"],
+                      bad_record["work_order_sha256"], image_id, "studio-unit")
+    from studio_verification_runner import RunnerError
+    try:
+        run_candidate_qa(bad_record, initial, bad, bad_cap["capsule"], bad_cap["capsule_sha256"], langgraph=True)
+    except RunnerError as exc:
+        need(str(exc) == "Candidate checks are missing, changed, or failed.", "QA did not stop at the candidate gate.")
+    else:
+        raise RuntimeError("The blocked candidate reached QA.")
+    approved = prepare(Path(record["candidate_path"]), revised, record["work_order"],
+                       record["work_order_sha256"], image_id, "studio-unit")
+    capsule, pin = approved["capsule"], approved["capsule_sha256"]
+    run_id = ready_for_qa(record, revised, capsule, pin)
+    qa = run_candidate_qa(record, revised, good, capsule, pin, langgraph=True)
+    release = review_handoff(record, revised, good, capsule, pin, qa, run_id, langgraph=True)
+    need(qa["test_suite_passed"] is True and release["status"] == "ready_for_human_review"
+         and release["release_authorized"] is False, "The isolated QA result or human release boundary failed.")
+    observed["qa"] = {"skill": qa["qa_skill"], "output_sha256": fingerprint(qa)}
+    observed.update({role: {"skill": step["skill"], "output_sha256": fingerprint(step)}
+                     for role, step in release["steps"].items()})
+    need(set(ROLES) == observed.keys() and len(observed) == 15, "The proof is missing a role.")
+    return {**report, "status": "ready_for_human_review", "isolated_qa": qa,
+            "release_review": release, "unobserved_roles": [], "release_authorized": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image-id")
+    parser.add_argument("--base-image", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--candidate-only", action="store_true")
+    args = parser.parse_args()
+    if not args.candidate_only and not args.image_id:
+        parser.error("The exact local image identity is required for full independent QA.")
+    with TemporaryDirectory(prefix="agents365-team-proof-") as temp:
+        result = prove(Path(temp), image_id=args.image_id, base_image=args.base_image,
+                       candidate_only=args.candidate_only)
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(f"Studio team proof: {len(result['observed_roles'])}/15 observed ({result['status']}); "
+          "no release authorized.")
+    print("Candidate SHA-256:", result["candidate_sha256"])
+    print("Evidence file SHA-256:", sha256(args.output.read_bytes()).hexdigest())
+    if result.get("isolated_qa"):
+        print("Isolated QA snapshot SHA-256:", result["isolated_qa"]["snapshot_sha256"])
+        print("Documentation blocked the first candidate. Revision and exact Builder replay verified.")
+
+
+if __name__ == "__main__":
+    main()

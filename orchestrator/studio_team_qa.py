@@ -3,9 +3,13 @@ import hmac
 from pathlib import Path
 
 from core import fingerprint
+from studio_candidate_skills import candidate_quality
 from studio_candidate_preview import inspect_record
 from studio_packet_verify import is_digest, keys, load_packet
 from studio_verification_runner import RunnerError, prepare, run
+
+
+QA_SKILL = "qa.isolated-studio-unit@1"
 
 
 def need(condition, message):
@@ -45,3 +49,26 @@ def execute_qa(record, packet, capsule, digest):
     need(result["capsule_sha256"] == digest and result["candidate_sha256"] == capsule["candidate_sha256"]
          and result["release_authorized"] is False, "QA result does not match the staged candidate.")
     return {"builder_receipt_sha256": record["receipt_sha256"], **result}
+
+
+def run_candidate_qa(record, packet, replay, capsule, digest, *, langgraph):
+    """QA is an explicitly invoked role; only the exact clean specialist handoff can enter."""
+    need(type(langgraph) is bool and replay["langgraph"] is langgraph, "QA routing mode does not match.")
+    need(capsule.get("profile") == "studio-unit", "An approved Studio unit-test capsule is required.")
+    ready_for_qa(record, packet, capsule, digest)
+    current = candidate_quality(record, packet, langgraph=False)
+    need(current == replay["quality"] and current["blocks_qa"] is False,
+         "Candidate checks are missing, changed, or failed.")
+    result = {}
+
+    def step(role):
+        need(role == "qa" and not result, "Invalid independent QA transition.")
+        result.update(execute_qa(record, packet, capsule, digest))
+        return True
+
+    if langgraph:
+        from studio_langgraph import run_roles
+        need(run_roles(("qa",), step) is None, "Independent QA did not finish.")
+    else:
+        step("qa")
+    return {**result, "qa_skill": QA_SKILL}
