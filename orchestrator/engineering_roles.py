@@ -33,6 +33,7 @@ GATES = (
     "Separately authorize any push, merge, migration, or deployment.",
 )
 STATUSES = ("draft", "blocked", "fixture_complete", "not_applicable")
+ROLE_SUMMARY_MAX = 900
 DATA_TYPE = ("Synthetic or non-sensitive only", "Restricted or unsure")
 FIXTURE = {
     "name": "Invoice line-total fix",
@@ -67,7 +68,7 @@ INPUT = obj(
 )
 ITEM = obj(criterion=string(16), work=string(500))
 OUTPUT = obj(
-    role={"enum": list(ROLES)}, status={"enum": list(STATUSES)}, summary=string(900),
+    role={"enum": list(ROLES)}, status={"enum": list(STATUSES)}, summary=string(ROLE_SUMMARY_MAX),
     items={"type": "array", "minItems": 1, "maxItems": 10, "items": ITEM},
     basis=DIGEST, blockers={"type": "array", "maxItems": 4, "items": string(300)},
 )
@@ -110,7 +111,9 @@ def outputs(role, payload, version=VERSION):
     work_type = request["work_type"]
     status, blockers = "draft", []
     if role == "requirements":
-        summary = request["goal"]
+        # The authoritative goal is stored in the request and exported in full.
+        goal = request["goal"]
+        summary = goal if len(goal) <= ROLE_SUMMARY_MAX else goal[:ROLE_SUMMARY_MAX - 1] + "…"
         items = [item(value, key) for key, value in criteria]
     elif role == "delivery":
         summary = f"Ordered delivery plan for {work_type.lower()}; no dates or costs inferred."

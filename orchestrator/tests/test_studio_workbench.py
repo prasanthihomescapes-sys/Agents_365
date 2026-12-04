@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from studio_build_brief import build_brief
+from studio_run_status import review_snapshot
 from studio_workbench import meeting_demo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +44,35 @@ class StudioWorkbenchTests(unittest.TestCase):
         second = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
         second.radio(key="studio_workflow").set_value("Meeting follow-up").run()
         self.assertFalse(second.metric)
+
+    def test_supported_long_goals_keep_the_full_goal_in_the_build_handoff(self):
+        for length, langgraph in ((900, False), (901, False), (2000, True)):
+            with self.subTest(length=length, langgraph=langgraph):
+                app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                goal = ("Check the workbench review and exact developer handoff. " * 40)[:length - 4] + "END."
+                app.checkbox[0].set_value(langgraph)
+                app.text_input[0].set_value("Preserve the original requirements")
+                app.text_area[0].set_value(goal)
+                app.text_area[1].set_value("Preserve the goal exactly as submitted.")
+                app.button[0].click().run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                text = [line.value for line in app.text]
+                self.assertIn("All role receipts verified", text)
+                self.assertTrue(any("15 of 15 roles verified" in value.value for value in app.caption))
+                engine = "LangGraph" if langgraph else "Deterministic"
+                self.assertTrue(any(f"{engine} routing" in value.value for value in app.caption))
+                self.assertIn("Build handoff", [title.value for title in app.subheader])
+                self.assertIn(goal, text)
+                packet = app.session_state["studio_result"]
+                handoff = build_brief(packet, review_snapshot(app.session_state["studio_home"], packet["job_id"]))
+                self.assertEqual(handoff["brief"]["goal"], goal)
+                self.assertEqual(handoff["evidence"]["verified_role_receipts"], 15)
+                self.assertIs(handoff["execution_authorized"], False)
+                self.assertIs(handoff["release_authorized"], False)
+                self.assertIs(handoff["evidence"]["real_project_checks_run"], False)
+                summary = packet["roles"][0]["evidence"]["result"]["summary"]
+                self.assertEqual(summary, goal if length <= 900 else goal[:899] + "…")
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
