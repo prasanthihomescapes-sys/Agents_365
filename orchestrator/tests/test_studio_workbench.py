@@ -11,10 +11,12 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from studio_acceptance import read_acceptance
+from core import fingerprint
 from studio_build_brief import build_brief
-from studio_builder_handoff import bounded_git, prepare_builder
+from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_patch
 from studio_run_status import review_snapshot
 from studio_workbench import meeting_demo
+from studio_work_order import draft
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,7 +27,9 @@ class StudioWorkbenchTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.env = patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": tmp.name,
                                           "AGENTS365_ACCEPTANCE_RECORD": "", "AGENTS365_ACCEPTANCE_SHA256": "",
-                                          "AGENTS365_STUDIO_REPOSITORY": "", "AGENTS365_STUDIO_ALLOWED_PATHS": ""})
+                                          "AGENTS365_STUDIO_REPOSITORY": "", "AGENTS365_STUDIO_ALLOWED_PATHS": "",
+                                          "AGENTS365_STUDIO_CANDIDATE_RECORD": "",
+                                          "AGENTS365_STUDIO_CANDIDATE_SHA256": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -359,6 +363,63 @@ class StudioWorkbenchTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].kwargs["mime"], "application/json")
         return json.loads(calls[0].args[1])
+
+    def test_candidate_preview_uses_real_staged_diff_and_withholds_mismatch(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "source"
+            repo.mkdir()
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "base")
+            app = self.submit_repo_review()
+            packet = app.session_state["studio_result"]
+            paths = ["orchestrator/candidate_preview_probe.py"]
+            scope = draft(repo, packet, fingerprint(packet), paths, 1800)
+            order, pin = scope["work_order"], scope["work_order_sha256"]
+            child = prepare_builder(repo, packet, order, pin, paths)
+            name = paths[0]
+            patch_bytes = (f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n"
+                           f"+++ b/{name}\n@@ -0,0 +1 @@\n+PREVIEW_PROBE = True\n").encode()
+            stage = stage_builder_patch(repo, root / "jobs", packet, order, pin, child["contract"],
+                                        child["contract_sha256"], patch_bytes)
+            record = root / "candidate.json"
+            raw = json.dumps({"version": "studio-candidate-preview-v1",
+                              "work_order": order, "work_order_sha256": pin,
+                              **{k: stage[k] for k in ("candidate_path", "receipt", "receipt_sha256")}}).encode()
+            record.write_bytes(raw)
+            settings = {"AGENTS365_STUDIO_CANDIDATE_RECORD": str(record),
+                        "AGENTS365_STUDIO_CANDIDATE_SHA256": sha256(raw).hexdigest()}
+            def shows_patch():
+                return any("+PREVIEW_PROBE = True" in item.value for item in app.code)
+            with patch.dict(os.environ, settings):
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(app.exception)
+                self.assertTrue(shows_patch())
+                self.assertTrue(any("Read-only patch preview" in msg.value for msg in app.info))
+                self.assertNotIn(str(root), "\n".join(item.value for item in app.text))
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+
+                record.write_bytes(raw + b" ")
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(shows_patch())
+                record.write_bytes(raw)
+                with patch("studio_work_order.time.time", return_value=order["expires_at"]):
+                    app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(shows_patch())
+                app.button(key="studio_refresh_status").click().run()
+                self.assertTrue(shows_patch())
+                app.text_input[0].set_value("Another verified review")
+                app.button[0].click().run()
+                self.assertFalse(shows_patch())
+                app.text_input[0].set_value(packet["request"]["name"])
+                app.button[0].click().run()
+                self.assertTrue(shows_patch())
+                (Path(stage["candidate_path"]) / name).write_text("PREVIEW_PROBE = False\n")
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(shows_patch())
+                self.assertTrue(any("Candidate unavailable" in msg.value for msg in app.warning))
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()

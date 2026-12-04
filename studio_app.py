@@ -13,6 +13,7 @@ from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
+from studio_candidate_preview import preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
@@ -118,6 +119,26 @@ def render_acceptance(handoff):
         check = f" ({row['check']})" if row["check"] else ""
         st.text(f"{row['id']}: {OUTCOME_LABELS[row['outcome']]}{check}")
     return "verified", results
+
+
+def render_candidate_preview(packet, handoff):
+    path = os.environ.get("AGENTS365_STUDIO_CANDIDATE_RECORD")
+    digest = os.environ.get("AGENTS365_STUDIO_CANDIDATE_SHA256")
+    if not path and not digest:
+        return
+    st.subheader("Staged candidate")
+    try:
+        view = candidate_preview(path, digest, packet, handoff) if path and digest else None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        view = None
+    if not view:
+        st.warning("Candidate unavailable for this review. Check its evidence, checkout, and work-order expiry.")
+        return
+    st.info("Read-only patch preview. Studio did not run candidate code, approve it, or release it.")
+    st.text("Base commit: " + view["base_commit"])
+    st.text("Changed paths: " + ", ".join(view["paths"]))
+    st.caption("Verified candidate SHA-256: " + view["candidate_sha256"])
+    st.code(view["patch"], language="diff")
 
 
 def render_repository_order(packet, handoff):
@@ -263,6 +284,7 @@ if handoff:
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
                            file_name="agents365-decision-summary.txt", mime="text/plain")
         render_repository_order(packet, handoff)
+        render_candidate_preview(packet, handoff)
 else:
     st.session_state.pop("studio_repository_order", None)
     with st.expander("Engineering team"):

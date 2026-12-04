@@ -132,3 +132,32 @@ not stage code, execute a builder, run repository tests, or push.
 The full role-planning flow is used, but its receipts remain planning
 evidence. This step connects planning to a real scope; it does not prove
 that all engineering agents execute their roles independently.
+
+## Review the staged candidate
+
+After the scoped builder or offline replay stages a patch, a local operator
+can show it beside its exact engineering review. Retain the original work
+order and scoped staging output. Assemble this local record from those files:
+
+```text
+version: studio-candidate-preview-v1
+work_order: the original work_order object
+work_order_sha256: its independently retained digest
+candidate_path: the staged local checkout path returned by the staging tool
+receipt: the exact receipt object returned by the staging tool
+receipt_sha256: the digest returned with that receipt
+```
+
+Save those six fields as a JSON object. Verify the checkout and evidence, then
+set `AGENTS365_STUDIO_CANDIDATE_RECORD` to the absolute JSON path and
+`AGENTS365_STUDIO_CANDIDATE_SHA256` to the independently reviewed SHA-256 of
+its exact file bytes. Start Studio on localhost and open the matching real
+brief. The **Staged candidate** panel shows the base, changed paths and the
+current staged diff; it never exposes the local checkout path.
+
+The view is read-only and limited to small, non-sensitive text diffs. It
+rechecks the active work order and staged candidate on every render. A changed
+record, dirty checkout, different brief, or expired order suppresses the
+preview. Refresh before reviewing; the preview is a point-in-time result.
+Studio does not run the candidate, write to source, grant approval or release
+anything from this screen.
