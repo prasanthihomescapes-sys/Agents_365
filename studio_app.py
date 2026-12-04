@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -155,7 +156,10 @@ def render_repository_order(packet, handoff):
         return
     data = order["work_order"]
     st.text(f"{data['repository']} @ {data['base_commit']}")
+    st.text(f"Base tree: {data['base_tree']}")
     st.text("File scope: " + ", ".join(data["allow_paths"]))
+    expiry = datetime.fromtimestamp(data["expires_at"], tz=timezone.utc)
+    st.text(f"Expires: {expiry:%Y-%m-%d %H:%M:%S} UTC")
     st.caption("Approval is not recorded here. Review and retain the approved digest separately.")
     st.code(order["work_order_sha256"], language=None)
     st.download_button("Download draft work order", json.dumps(order, indent=2),

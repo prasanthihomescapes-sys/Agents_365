@@ -3,6 +3,7 @@ import os
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import gmtime, strftime
 import unittest
 from unittest.mock import patch
 
@@ -268,6 +269,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                     patch("streamlit.download_button", wraps=st.download_button) as downloads:
                 app = self.submit_repo_review()
                 self.assertIsNotNone(app.button(key="studio_order_draft"))
+                self.assert_no_draft_order(app, downloads)
                 downloads.reset_mock()
                 app.button(key="studio_order_draft").click().run()
                 self.assertFalse(app.error)
@@ -277,6 +279,13 @@ class StudioWorkbenchTests(unittest.TestCase):
                 work = order["work_order"]
                 self.assertEqual(work["base_commit"], bounded_git(repo, "rev-parse", "HEAD").decode().strip())
                 self.assertEqual(work["allow_paths"], ["orchestrator/example.py"])
+                self.assertEqual(work["base_tree"], bounded_git(repo, "rev-parse", "HEAD^{tree}").decode().strip())
+                lines = [line.value for line in app.text]
+                self.assertIn(f"{work['repository']} @ {work['base_commit']}", lines)
+                self.assertIn("File scope: orchestrator/example.py", lines)
+                self.assertIn(f"Base tree: {work['base_tree']}", lines)
+                expiry = strftime("%Y-%m-%d %H:%M:%S UTC", gmtime(work["expires_at"]))
+                self.assertIn(f"Expires: {expiry}", lines)
                 self.assertNotIn(str(repo), json.dumps(order))
                 packet = app.session_state["studio_result"]
                 # Test-only pin: in actual operation a human verifies and retains it independently.
@@ -289,16 +298,24 @@ class StudioWorkbenchTests(unittest.TestCase):
                 (repo / "untracked").write_text("test only")
                 app.button(key="studio_refresh_status").click().run()
                 self.assertTrue(any("checkout or review changed" in x.value for x in app.warning))
-                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+                self.assert_no_draft_order(app, downloads)
 
                 (repo / "untracked").unlink()
                 downloads.reset_mock()
                 app.button(key="studio_order_draft").click().run()
                 renewed = self.downloaded_order(downloads)
+                deadline = renewed["work_order"]["expires_at"]
                 downloads.reset_mock()
-                with patch("studio_work_order_ui.time.time", return_value=renewed["work_order"]["expires_at"]):
+                with patch("studio_work_order_ui.time.time", return_value=deadline - 1):
                     app.button(key="studio_refresh_status").click().run()
-                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+                self.assertEqual(self.downloaded_order(downloads), renewed)
+                expiry = strftime("%Y-%m-%d %H:%M:%S UTC", gmtime(deadline))
+                self.assertIn(f"Expires: {expiry}", [line.value for line in app.text])
+
+                downloads.reset_mock()
+                with patch("studio_work_order_ui.time.time", return_value=deadline):
+                    app.button(key="studio_refresh_status").click().run()
+                self.assert_no_draft_order(app, downloads)
 
                 downloads.reset_mock()
                 app.button(key="studio_order_draft").click().run()
@@ -306,7 +323,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 downloads.reset_mock()
                 with patch.dict(os.environ, {"AGENTS365_STUDIO_ALLOWED_PATHS": "orchestrator/other.py"}):
                     app.button(key="studio_refresh_status").click().run()
-                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+                self.assert_no_draft_order(app, downloads)
 
                 downloads.reset_mock()
                 app.button(key="studio_order_draft").click().run()
@@ -314,7 +331,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 downloads.reset_mock()
                 app.text_input[0].set_value("Different brief")
                 app.button[0].click().run()
-                self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
+                self.assert_no_draft_order(app, downloads)
                 app.button[1].click().run()
                 self.assertNotIn("Repository work order", [x.value for x in app.subheader])
 
@@ -331,6 +348,11 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app.button(key="studio_order_draft").click().run()
             self.assertTrue(any("Could not draft an order" in x.value for x in app.error))
             self.assertFalse(any(x.label == "Download draft work order" for x in app.get("download_button")))
+
+    def assert_no_draft_order(self, app, downloads):
+        self.assertFalse(app.exception)
+        self.assertFalse(any(line.value.startswith(("Base tree: ", "Expires: ")) for line in app.text))
+        self.assertFalse(any(c.args[0] == "Download draft work order" for c in downloads.call_args_list))
 
     def downloaded_order(self, downloads):
         calls = [call for call in downloads.call_args_list if call.args[0] == "Download draft work order"]
