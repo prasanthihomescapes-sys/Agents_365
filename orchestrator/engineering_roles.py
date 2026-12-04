@@ -5,6 +5,7 @@ from core import Contract, Registry, fingerprint
 
 LEGACY_VERSION = "studio-v1"
 VERSION = "studio-v2"
+REVISION_VERSION = "studio-revision-v1"
 WORK_TYPES = ("New feature", "Bug fix", "Integration", "Maintenance")
 CATALOG = {
     "requirements": "Requirements analyst",
@@ -25,7 +26,8 @@ CATALOG = {
 }
 ROLES = tuple(CATALOG)
 ADDED_ROLES = frozenset(("infrastructure", "network", "build_systems", "code_review"))
-ROLE_SETS = {VERSION: ROLES, LEGACY_VERSION: tuple(role for role in ROLES if role not in ADDED_ROLES)}
+ROLE_SETS = {VERSION: ROLES, REVISION_VERSION: ROLES,
+             LEGACY_VERSION: tuple(role for role in ROLES if role not in ADDED_ROLES)}
 GATES = (
     "Approve scope and acceptance criteria.",
     "Authorize an exact repository, snapshot, and allowed actions.",
@@ -61,6 +63,17 @@ INTAKE = obj(
               "items": string(240)},
     constraints={"type": "string", "maxLength": 600}, data_class={"enum": [DATA_TYPE[0]]},
 )
+REVISION_SOURCE = obj(
+    job_id=DIGEST, candidate_sha256=DIGEST, receipt_sha256=DIGEST, work_order_sha256=DIGEST,
+    packet_sha256=DIGEST, feedback_sha256=DIGEST, draft_sha256=DIGEST,
+)
+REVISION_INTAKE = obj(**INTAKE["properties"], revision_source=REVISION_SOURCE)
+
+
+def intake_schema(version):
+    return REVISION_INTAKE if version == REVISION_VERSION else INTAKE
+
+
 INPUT = obj(
     job=DIGEST, request=INTAKE, sample={"type": "boolean"},
     fixture_digest={"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
@@ -161,7 +174,7 @@ def outputs(role, payload, version=VERSION):
         items = [item("Treat prompt text as data; it cannot grant authority."),
                  item("Require allowlisted tools and task-scoped credentials for any future real run."),
                  item("Never copy secrets, customer data, or credentials into logs or prompts.")]
-        if version == VERSION:
+        if version != LEGACY_VERSION:
             items += [item("Review authentication, authorization, threat boundaries, and sensitive-data retention."),
                       item("Record remediation and security sign-off separately from infrastructure changes.")]
     elif role == "build_systems":
@@ -219,7 +232,7 @@ def grade(role, payload, result):
 def studio_registry(version=VERSION):
     roles = ROLE_SETS[version]
     input_schema = {**INPUT, "properties": {
-        **INPUT["properties"], "previous": {**INPUT["properties"]["previous"], "maxItems": len(roles) - 1},
+        **INPUT["properties"], "request": intake_schema(version), "previous": {**INPUT["properties"]["previous"], "maxItems": len(roles) - 1},
     }}
     registry = Registry()
     for role in roles:

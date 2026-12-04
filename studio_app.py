@@ -10,14 +10,16 @@ from sqlite3 import Error as FeedbackStoreError
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
-from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
+from engineering_roles import CATALOG, DATA_TYPE, REVISION_VERSION, VERSION, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_replay_workbench import execute_replay, verified_replay
-from studio_review_feedback import MAX_NOTE, read_feedback_records, revision_draft, save_feedback
+from studio_review_feedback import (
+    MAX_NOTE, prepare_revision_intake, read_feedback_records, revision_draft, save_feedback,
+)
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -242,6 +244,29 @@ def render_review_feedback(ready, record, packet):
     st.caption("Revision draft SHA-256: " + revision["draft_sha256"])
     st.download_button("Download revision draft", json.dumps(revision, indent=2),
                        file_name="agents365-revision-draft.json", mime="application/json", on_click="ignore")
+    if not st.checkbox("Open fresh revision intake", key="studio_open_revision_" + revision["draft_sha256"]):
+        return
+    st.caption("Feedback is a suggestion. Edit the requirements below only if you want to adopt it.")
+    original = revision["draft"]["original_requirements"]
+    with st.form("studio_revision_intake_" + revision["draft_sha256"]):
+        fields = (
+            st.text_input("Revision title", value=original["name"], max_chars=100),
+            st.selectbox("Revision type", WORK_TYPES, index=WORK_TYPES.index(original["work_type"])),
+            st.text_area("Revision goal", value=original["goal"], max_chars=2000),
+            st.text_area("Revision acceptance criteria", value="\n".join(original["criteria"]), max_chars=2000),
+            st.text_input("Revision constraints", value=original["constraints"], max_chars=600),
+            st.selectbox("Revision data sensitivity", DATA_TYPE, index=DATA_TYPE.index(original["data_class"])),
+        )
+        submit_revision = st.form_submit_button("Create revision review packet", type="primary")
+    if submit_revision:
+        try:
+            new_request = prepare_revision_intake(ready, record, packet, selected, revision, fields)
+        except (OSError, ValueError, RuntimeError, FeedbackStoreError):
+            st.error("Revision not submitted. Review the fields and recheck the source candidate and feedback.")
+            return
+        if submit_planning(new_request, version=REVISION_VERSION):
+            st.rerun()
+        st.stop()
 
 
 def render_repository_order(packet, handoff):
@@ -303,24 +328,33 @@ with st.form("engineering_brief"):
     submitted = st.form_submit_button("Create review packet", type="primary")
 
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
+def clear_review():
+    for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job"):
+        st.session_state.pop(key, None)
+
+
+def submit_planning(request, *, sample=False, version=VERSION):
+    clear_review()
+    st.session_state.studio_job = studio_job_id(request, sample=sample, version=version)
+    try:
+        with st.spinner("Running the engineering handoffs…"):
+            st.session_state.studio_result = run_studio(
+                private_session_root(), request, sample=sample, version=version, langgraph=graph_mode)
+            st.session_state.studio_run_engine = "LangGraph" if graph_mode else "Deterministic"
+    except Exception:
+        st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
+        return False
+    return True
+
+
 if submitted or fixture:
-    st.session_state.pop("studio_offline_replay_result", None)
-    st.session_state.pop("studio_repository_order", None)
-    st.session_state.pop("studio_result", None)
-    st.session_state.pop("studio_job", None)
     try:
         request = sample_brief() if fixture else normalize(name, kind, goal, criteria, limits, data_class)
     except ValueError as exc:
+        clear_review()
         st.error(str(exc))
     else:
-        st.session_state.studio_job = studio_job_id(request, sample=fixture)
-        try:
-            with st.spinner("Running the engineering handoffs…"):
-                st.session_state.studio_result = run_studio(
-                    private_session_root(), request, sample=fixture, langgraph=graph_mode)
-                st.session_state.studio_run_engine = "LangGraph" if graph_mode else "Deterministic"
-        except Exception:
-            st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
+        submit_planning(request, sample=fixture)
 
 packet = st.session_state.get("studio_result")
 job = st.session_state.get("studio_job")
@@ -343,6 +377,12 @@ if handoff:
     st.divider()
     st.subheader("Review packet")
     st.caption(f"Job {packet['job_id'][:12]}  ·  {st.session_state.get('studio_run_engine', 'Deterministic')} routing  ·  Local only")
+    if lineage := packet["request"].get("revision_source"):
+        st.info("Fresh revision plan. The prior work order and approval do not apply.")
+        with st.expander("Revision source provenance"):
+            for label, field in (("Source review", "packet_sha256"), ("Candidate", "candidate_sha256"),
+                                 ("Feedback", "feedback_sha256"), ("Revision brief", "draft_sha256")):
+                st.text(f"{label}: {lineage[field]}")
     labels = {"draft": "Draft", "blocked": "Blocked", "not_applicable": "Not applicable",
               "fixture_complete": "Fixture verified"}
     if packet["fixture"]:

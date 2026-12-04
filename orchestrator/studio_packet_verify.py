@@ -10,7 +10,7 @@ from jsonschema import ValidationError, validate
 
 from coding_pilot import ISSUE, ROLES as FIXTURE_ROLES, SOURCE_HASH, verify_draft
 from core import encode, fingerprint
-from engineering_roles import CATALOG, FIXTURE, GATES, INTAKE, OUTPUT, ROLE_SETS, grade, outputs
+from engineering_roles import CATALOG, FIXTURE, GATES, OUTPUT, ROLE_SETS, grade, intake_schema, outputs
 
 MAX_BYTES = 256 * 1024
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -95,7 +95,6 @@ def verify_packet(packet, expected_digest=None):
     require(keys(packet, PACKET_KEYS), "Invalid packet envelope.")
     require(packet["release_authorized"] is False and packet["approval_gates"] == list(GATES),
             "Packet claims unauthorized release authority.")
-    schema_valid(packet["request"], INTAKE)
     sample = packet["fixture"] is not None
     if sample:
         require(packet["request"] == FIXTURE, "Fixture cannot authorize a custom brief.")
@@ -110,6 +109,7 @@ def verify_packet(packet, expected_digest=None):
             and isinstance(roles[0].get("evidence"), dict), "Invalid role envelope.")
     version = roles[0]["evidence"].get("rule_version")
     require(isinstance(version, str) and version in ROLE_SETS, "Unknown role roster.")
+    schema_valid(packet["request"], intake_schema(version))
     roster = ROLE_SETS[version]
     require(len(roles) == len(roster), "Unexpected role count.")
     job = fingerprint([version, packet["request"], sample])

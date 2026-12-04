@@ -9,7 +9,7 @@ from jsonschema import validate
 from coding_pilot import Pilot, ROLES as PILOT_ROLES
 from core import Orchestrator, encode, fingerprint
 from engineering_roles import (
-    CATALOG, FIXTURE, GATES, INTAKE, ROLE_SETS, VERSION, grade, studio_registry,
+    CATALOG, FIXTURE, GATES, ROLE_SETS, VERSION, grade, intake_schema, studio_registry,
 )
 
 _LOCK = RLock()
@@ -83,13 +83,13 @@ def studio_job_id(request, *, sample=False, version=VERSION):
 
 def run_studio(root, request, *, sample=False, version=VERSION, langgraph=False):
     """Ingest only validated text. Restricted briefs and unofficial fixture claims fail closed."""
-    validate(request, INTAKE)
     if type(sample) is not bool or (sample and request != FIXTURE):
         raise ValueError("Only the built-in brief may request synthetic code execution.")
     if type(langgraph) is not bool:
         raise ValueError("Workflow selection must be a boolean.")
     if version not in ROLE_SETS:
         raise ValueError("Unknown Studio role roster.")
+    validate(request, intake_schema(version))
     job = studio_job_id(request, sample=sample, version=version)
     directory = Path(root) / job
     with _LOCK:

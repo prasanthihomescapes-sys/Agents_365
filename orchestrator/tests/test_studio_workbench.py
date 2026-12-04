@@ -20,7 +20,7 @@ from studio_model_replay import Route
 from studio_model_replay_cli import make_plan
 from studio_run_status import review_snapshot
 from studio_replay_workbench import verified_replay
-from studio_review_feedback import revision_draft
+from studio_review_feedback import prepare_revision_intake, revision_draft
 from studio_workbench import meeting_demo
 from studio_work_order import draft
 
@@ -553,12 +553,22 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertNotIn(str(root), json.dumps(exported))
                 exported_again = revision_draft(ready, record, packet, feedback_pin)
                 self.assertEqual(exported, exported_again)
+                open_key = "studio_open_revision_" + exported["draft_sha256"]
+                with patch("engineering_studio.run_studio",
+                           side_effect=AssertionError("opening a form is not a submission")) as planning:
+                    app.checkbox(key=open_key).check().run()
+                planning.assert_not_called()
+                self.assertEqual(app.session_state["studio_result"], packet)
+                original_goal = packet["request"]["goal"]
+                self.assertEqual(next(x.value for x in app.text_area if x.label == "Revision goal"), original_goal)
+                self.assertNotIn(note, original_goal)
                 candidate_file = Path(record["candidate_path"]) / name
                 candidate_file.write_text("CHANGED = True\n")
                 with self.assertRaises(ValueError):
                     revision_draft(ready, record, packet, feedback_pin)
                 app.button(key="studio_refresh_status").click().run()
                 self.assertFalse(revision_visible())
+                self.assertFalse(any(x.label == "Create revision review packet" for x in app.button))
                 candidate_file.write_text("OFFLINE_WORKBENCH = True\n")
                 app.button(key="studio_run_approved_replay").click().run()
 
@@ -585,6 +595,35 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app.button[0].click().run()
                 self.assertFalse(patch_visible())
                 self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+                app.text_input[0].set_value(packet["request"]["name"])
+                app.button[0].click().run()
+                app.button(key="studio_run_approved_replay").click().run()
+                app.selectbox(key=chooser_key).select(feedback_pin).run()
+                app.checkbox(key=open_key).check().run()
+                revised_goal = original_goal + " Measure the new outcome."
+                next(x for x in app.text_area if x.label == "Revision goal").set_value(revised_goal)
+                submit = next(x for x in app.button if x.label == "Create revision review packet")
+                with patch("studio_replay_workbench.execute_replay",
+                           side_effect=AssertionError("planning cannot dispatch")) as replay:
+                    submit.click().run()
+                replay.assert_not_called()
+                self.assertFalse(app.error)
+                self.assertFalse(app.exception)
+                new = app.session_state["studio_result"]
+                self.assertNotEqual(new["job_id"], packet["job_id"])
+                self.assertEqual(new["request"]["goal"], revised_goal)
+                self.assertEqual(new["request"]["criteria"], packet["request"]["criteria"])
+                self.assertEqual(new["request"]["revision_source"], {**brief["source_review"],
+                                                                     "draft_sha256": exported["draft_sha256"]})
+                self.assertFalse(new["release_authorized"])
+                self.assertTrue(any("prior work order and approval do not apply" in x.value for x in app.info))
+                self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+                self.assertFalse(patch_visible())
+                home = app.session_state["studio_home"]
+                build_brief(new, review_snapshot(home, new["job_id"]))
+                build_brief(packet, review_snapshot(home, packet["job_id"]))
+                with self.assertRaisesRegex(ValueError, "source revision changed"):
+                    prepare_revision_intake(ready, record, packet, feedback_pin, {"draft_sha256": "0" * 64}, ())
             self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
 
     def test_unverified_meeting_cannot_export_previous_draft(self):

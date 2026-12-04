@@ -11,7 +11,7 @@ import time
 from jsonschema import ValidationError, validate
 
 from core import POLICY_VERSION, Orchestrator, encode, fingerprint
-from engineering_roles import FIXTURE, INTAKE, ROLE_SETS, studio_registry
+from engineering_roles import FIXTURE, ROLE_SETS, intake_schema, studio_registry
 from engineering_studio import evidence
 
 JOB = re.compile(r"[0-9a-f]{64}")
@@ -82,11 +82,11 @@ def read_snapshot(root, job_id, *, include_recovery, include_receipts=False):
 def identity(payload, job_id):
     require(isinstance(payload, dict) and set(payload) ==
             {"job", "request", "sample", "fixture_digest", "previous"})
-    validate(payload["request"], INTAKE)
     require(payload["job"] == job_id and type(payload["sample"]) is bool
             and (not payload["sample"] or payload["request"] == FIXTURE))
     versions = [v for v in ROLE_SETS if fingerprint([v, payload["request"], payload["sample"]]) == job_id]
     require(len(versions) == 1)
+    validate(payload["request"], intake_schema(versions[0]))
     return versions[0]
 
 

@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 
 from core import encode, fingerprint
+from engineering_roles import INTAKE, normalize
 from studio_builder_handoff import private_jobs
 from studio_candidate_preview import inspect_record
 
@@ -106,9 +107,21 @@ def revision_draft(ready, record, packet, selected_digest):
         "status": "draft_for_human_review",
         "source_review": {"job_id": packet["job_id"], **feedback["binding"],
                           "feedback_sha256": feedback["feedback_sha256"]},
-        "original_requirements": {**request, "criteria": list(request["criteria"])},
+        "original_requirements": {**{key: request[key] for key in INTAKE["properties"]},
+                                  "criteria": list(request["criteria"])},
         "requested_change": feedback["note"],
         "execution_authorized": False,
         "release_authorized": False,
     }
     return {"draft": draft, "draft_sha256": fingerprint(draft)}
+
+
+
+def prepare_revision_intake(ready, record, packet, selected_digest, displayed_draft, fields):
+    """Recheck the source at submit time; feedback is never a requirement by itself."""
+    current = revision_draft(ready, record, packet, selected_digest)
+    if current != displayed_draft:
+        raise ValueError("The source revision changed.")
+    requirements = normalize(*fields)
+    return {**requirements, "revision_source": {**current["draft"]["source_review"],
+                                                "draft_sha256": current["draft_sha256"]}}

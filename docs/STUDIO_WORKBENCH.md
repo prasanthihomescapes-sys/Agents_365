@@ -213,3 +213,16 @@ Use the draft to decide the next scope. It does not change the original
 requirements, create a work order, start a build, or carry over approval.
 Review the requirements and authorize a fresh work order separately before
 a builder can run. An already downloaded draft is historical, not authorization.
+
+### Open a fresh revision intake
+
+After selecting the verified note, check **Open fresh revision intake**.
+Studio pre-fills the editable form with the original requirements. The review
+note stays separate; it changes the next PRD only if you adopt it by editing
+the form. Opening the form does not start planning.
+
+Choose **Create revision review packet** to start a separate planning-only
+review. Studio rechecks the source at submission and binds the exact source
+review, candidate, feedback, and revision brief digests to the new packet.
+Missing, changed, or expired evidence prevents submission. The new packet
+never inherits the earlier work order, credentials, or execution approval.
