@@ -17,7 +17,7 @@ from studio_build_brief import build_brief
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_replay_workbench import execute_replay, verified_replay
-from studio_review_feedback import MAX_NOTE, read_feedback, save_feedback
+from studio_review_feedback import MAX_NOTE, read_feedback_records, revision_draft, save_feedback
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -209,14 +209,39 @@ def render_review_feedback(ready, record, packet):
                 return
             st.success("Change request saved." if saved else "This change request is already saved.")
     try:
-        notes = read_feedback(ready, record, packet)
+        notes = read_feedback_records(ready, record, packet)
     except (OSError, ValueError, RuntimeError, FeedbackStoreError):
         st.warning("Previous change requests could not be verified.")
         return
-    if notes:
-        st.caption("Recent change requests for this candidate")
-        for note in notes:
-            st.text(note)
+    if not notes:
+        return
+    st.caption("Recent change requests for this candidate")
+    options = {row["feedback_sha256"]: row["note"] for row in notes}
+    for note in options.values():
+        st.text(note)
+    selected = st.selectbox("Choose feedback for a revision draft", list(options), index=None,
+                            format_func=lambda digest: options[digest].splitlines()[0][:90] + " · " + digest[:12],
+                            key="studio_revision_feedback_" + receipt)
+    if selected is None:
+        return
+    try:
+        revision = revision_draft(ready, record, packet, selected)
+    except (OSError, ValueError, RuntimeError, FeedbackStoreError):
+        st.warning("Revision draft withheld. The selected feedback or candidate could not be verified.")
+        return
+    st.subheader("Revision draft")
+    st.info("Review this change alongside the original requirements. A new work order and fresh approval are required.")
+    st.text(revision["draft"]["requested_change"])
+    with st.expander("Original requirements"):
+        original = revision["draft"]["original_requirements"]
+        st.text(original["goal"])
+        for criterion in original["criteria"]:
+            st.text(criterion)
+        if original["constraints"]:
+            st.text("Constraints: " + original["constraints"])
+    st.caption("Revision draft SHA-256: " + revision["draft_sha256"])
+    st.download_button("Download revision draft", json.dumps(revision, indent=2),
+                       file_name="agents365-revision-draft.json", mime="application/json", on_click="ignore")
 
 
 def render_repository_order(packet, handoff):

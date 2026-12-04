@@ -199,3 +199,17 @@ cannot receive the old note.
 A note is not an approval, authenticated sign-off, new work order, or a builder
 instruction. Nothing runs or sends automatically. Use only non-sensitive
 notes and keep the private jobs directory under the operator's control.
+
+### Prepare a revision draft
+
+Choose one saved note in **Choose feedback for a revision draft**. Studio
+shows the proposed change beside the original acceptance criteria and
+constraints. **Download revision draft** saves a point-in-time JSON brief.
+The brief records which review packet, candidate, staging receipt, work order
+and feedback note it came from, with a separate digest for the draft itself.
+A missing note, changed candidate, or expired work order prevents a new export.
+
+Use the draft to decide the next scope. It does not change the original
+requirements, create a work order, start a build, or carry over approval.
+Review the requirements and authorize a fresh work order separately before
+a builder can run. An already downloaded draft is historical, not authorization.

@@ -63,8 +63,8 @@ def save_feedback(ready, record, packet, text):
     return saved
 
 
-def read_feedback(ready, record, packet):
-    """Read only matching notes; a first view creates no file."""
+def read_feedback_records(ready, record, packet):
+    """Read verified note receipts for this candidate without creating a store."""
     path = Path(ready["jobs"]).resolve() / DB_NAME
     if not path.exists() and not path.is_symlink():
         return []
@@ -74,7 +74,7 @@ def read_feedback(ready, record, packet):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         results = db.execute("SELECT digest,body FROM change_requests WHERE scope_sha256=? ORDER BY rowid DESC LIMIT 50",
                              (pin,)).fetchall()
-    notes = []
+    records = []
     for digest, raw in results:
         body = json.loads(raw)
         if (not isinstance(body, dict) or set(body) != {"kind", "binding", "note", "execution_authorized",
@@ -83,5 +83,32 @@ def read_feedback(ready, record, packet):
                 or body["kind"] != "changes_requested" or body["execution_authorized"] is not False
                 or body["release_authorized"] is not False or not isinstance(body["note"], str)):
             raise ValueError("Stored feedback does not match the current candidate.")
-        notes.append(body["note"])
-    return notes
+        note = body["note"]
+        if not 1 <= len(note) <= MAX_NOTE or note != note.strip() or "\0" in note:
+            raise ValueError("Stored feedback is invalid.")
+        records.append({"feedback_sha256": digest, **body})
+    return records
+
+
+def read_feedback(ready, record, packet):
+    return [row["note"] for row in read_feedback_records(ready, record, packet)]
+
+
+def revision_draft(ready, record, packet, selected_digest):
+    """Prepare a point-in-time planning snapshot, never a work order or approval."""
+    feedback = next((entry for entry in read_feedback_records(ready, record, packet)
+                     if entry["feedback_sha256"] == selected_digest), None)
+    if feedback is None:
+        raise ValueError("The selected change request is missing from this candidate.")
+    request = packet["request"]
+    draft = {
+        "version": "studio-revision-draft-v1",
+        "status": "draft_for_human_review",
+        "source_review": {"job_id": packet["job_id"], **feedback["binding"],
+                          "feedback_sha256": feedback["feedback_sha256"]},
+        "original_requirements": {**request, "criteria": list(request["criteria"])},
+        "requested_change": feedback["note"],
+        "execution_authorized": False,
+        "release_authorized": False,
+    }
+    return {"draft": draft, "draft_sha256": fingerprint(draft)}

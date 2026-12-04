@@ -19,6 +19,8 @@ from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_p
 from studio_model_replay import Route
 from studio_model_replay_cli import make_plan
 from studio_run_status import review_snapshot
+from studio_replay_workbench import verified_replay
+from studio_review_feedback import revision_draft
 from studio_workbench import meeting_demo
 from studio_work_order import draft
 
@@ -509,6 +511,57 @@ class StudioWorkbenchTests(unittest.TestCase):
                     expected = "already saved" if replayed_note else "Change request saved."
                     self.assertTrue(any(expected in x.value for x in app.success))
 
+                def revision_visible():
+                    return any(x.proto.label == "Download revision draft" for x in app.get("download_button"))
+
+                chooser_key = "studio_revision_feedback_" + receipt
+                self.assertFalse(revision_visible())
+                record = first["review_record"]
+                app.text_area(key=feedback_key).set_value("Document the expected output.")
+                next(x for x in app.button if x.label == "Save change request").click().run()
+                handoff = build_brief(packet, review_snapshot(app.session_state["studio_home"], packet["job_id"]))
+                ready = verified_replay(str(config), settings["AGENTS365_STUDIO_APPROVED_REPLAY_SHA256"], packet, handoff)
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    revision_draft(ready, record, packet, "0" * 64)
+
+                chooser = app.selectbox(key=chooser_key)
+                self.assertEqual(len(chooser.options), 2)
+                binding = {"candidate_sha256": record["receipt"]["candidate_sha256"],
+                           "receipt_sha256": receipt, "work_order_sha256": order["work_order_sha256"],
+                           "packet_sha256": fingerprint(packet)}
+                feedback_pin = fingerprint({"kind": "changes_requested", "binding": binding, "note": note,
+                                            "execution_authorized": False, "release_authorized": False})
+                with patch("studio_replay_workbench.execute_replay",
+                           side_effect=AssertionError("revision is not a build")) as replay, patch(
+                    "engineering_studio.run_studio", side_effect=AssertionError("revision is not an intake")
+                ) as planning, patch("streamlit.download_button", wraps=st.download_button) as downloads:
+                    chooser.select(feedback_pin).run()
+                replay.assert_not_called()
+                planning.assert_not_called()
+                self.assertFalse(app.exception)
+                self.assertTrue(revision_visible())
+                exported = json.loads(next(c.args[1] for c in downloads.call_args_list
+                                           if c.args[0] == "Download revision draft"))
+                brief = exported["draft"]
+                self.assertEqual(exported["draft_sha256"], fingerprint(brief))
+                self.assertEqual(brief["requested_change"], note)
+                self.assertEqual(brief["original_requirements"], packet["request"])
+                self.assertEqual(brief["source_review"], {"job_id": packet["job_id"], **binding,
+                                                         "feedback_sha256": feedback_pin})
+                self.assertIs(brief["execution_authorized"], False)
+                self.assertIs(brief["release_authorized"], False)
+                self.assertNotIn(str(root), json.dumps(exported))
+                exported_again = revision_draft(ready, record, packet, feedback_pin)
+                self.assertEqual(exported, exported_again)
+                candidate_file = Path(record["candidate_path"]) / name
+                candidate_file.write_text("CHANGED = True\n")
+                with self.assertRaises(ValueError):
+                    revision_draft(ready, record, packet, feedback_pin)
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(revision_visible())
+                candidate_file.write_text("OFFLINE_WORKBENCH = True\n")
+                app.button(key="studio_run_approved_replay").click().run()
+
                 with patch("studio_replay_workbench.execute_replay", side_effect=AssertionError("not a click")) as call:
                     app.button(key="studio_refresh_status").click().run()
                 call.assert_not_called()
@@ -521,6 +574,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app.button(key="studio_refresh_status").click().run()
                 self.assertFalse(patch_visible())
                 self.assertFalse(any(x.value == note for x in app.text))
+                self.assertFalse(revision_visible())
                 self.assertFalse(any(x.label == "Save change request" for x in app.button))
                 self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
                 response.write_bytes(raw_response)
