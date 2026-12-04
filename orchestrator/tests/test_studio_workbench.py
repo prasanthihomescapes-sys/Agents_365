@@ -1,4 +1,6 @@
+import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -6,6 +8,7 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
 from studio_run_status import review_snapshot
 from studio_workbench import meeting_demo
@@ -17,7 +20,8 @@ class StudioWorkbenchTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.env = patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": tmp.name})
+        self.env = patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": tmp.name,
+                                          "AGENTS365_ACCEPTANCE_RECORD": "", "AGENTS365_ACCEPTANCE_SHA256": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -73,6 +77,95 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertIs(handoff["evidence"]["real_project_checks_run"], False)
                 summary = packet["roles"][0]["evidence"]["result"]["summary"]
                 self.assertEqual(summary, goal if length <= 900 else goal[:899] + "…")
+
+    def submit_long_brief_review(self):
+        app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+        app.checkbox[0].check()
+        app.text_input[0].set_value("Engineering Studio rejects valid long goals")
+        app.text_area[0].set_value(
+            "Fix the Engineering Studio intake-to-handoff mismatch. The form accepts up to 2000 "
+            "characters for a goal, but the requirements analyst copies the entire goal into a "
+            "summary with a smaller output limit. A valid brief can therefore stop midway with no "
+            "build handoff. Preserve the full goal as the authoritative input, make the requirements "
+            "summary a labeled-length preview, and test through the real form."
+        )
+        app.text_area[1].set_value(
+            "The actual Studio form completes for valid 901 and 2000 character goals, using "
+            "deterministic and LangGraph routing respectively.\n"
+            "The original goal is preserved verbatim in the handoff and bound to the same 15 role receipts.\n"
+            "Previously valid goals are unchanged, and handoff explicitly grants no execution or release authority."
+        )
+        app.text_input[1].set_value(
+            "Keep the existing payload and output schemas, checks, permissions, and browser session boundary."
+        )
+        app.selectbox[0].set_value("Bug fix")
+        app.button[0].click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        return app
+
+    def test_real_acceptance_record_shows_exact_candidate_checks_and_missing(self):
+        path = ROOT / "docs/examples/studio-long-brief-acceptance.json"
+        with patch.dict(os.environ, {"AGENTS365_ACCEPTANCE_RECORD": str(path),
+                                     "AGENTS365_ACCEPTANCE_SHA256": sha256(path.read_bytes()).hexdigest()}):
+            app = self.submit_long_brief_review()
+            text = [x.value for x in app.text]
+            self.assertTrue(any(x.startswith("AC-01: Passed") for x in text))
+            self.assertTrue(any(x.startswith("AC-02: Passed") for x in text))
+            self.assertIn("AC-03: No evidence supplied", text)
+            self.assertTrue(any("13bf341cfb1bc07f5281a02f23bb074e65417f5e" in x for x in text))
+            self.assertTrue(any("Open GitHub Actions job (attempt 1)" == x.label for x in app.get("link_button")))
+            packet = app.session_state["studio_result"]
+            handoff = build_brief(packet, review_snapshot(app.session_state["studio_home"], packet["job_id"]))
+            self.assertTrue(all(row["real_project_status"] == "not_run" for row in handoff["acceptance_checklist"]))
+            self.assertIs(handoff["execution_authorized"], False)
+            self.assertIs(handoff["release_authorized"], False)
+
+            app.text_input[0].set_value("Unrelated review")
+            app.button[0].click().run()
+            self.assertTrue(any("could not be verified" in x.value for x in app.warning))
+            self.assertFalse(any(": Passed (" in x.value for x in app.text))
+
+            app.button[1].click().run()
+            self.assertNotIn("Project test results", [x.value for x in app.subheader])
+            self.assertFalse(app.get("link_button"))
+
+    def test_recorded_failure_and_bad_or_missing_evidence_never_become_passes(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "acceptance.json"
+            report = json.loads((ROOT / "docs/examples/studio-long-brief-acceptance.json").read_bytes())
+            report["results"][0]["outcome"] = "failed"
+            raw = json.dumps(report).encode()
+            path.write_bytes(raw)
+            pin = sha256(raw).hexdigest()
+            with patch.dict(os.environ, {"AGENTS365_ACCEPTANCE_RECORD": str(path),
+                                        "AGENTS365_ACCEPTANCE_SHA256": pin}):
+                app = self.submit_long_brief_review()
+                self.assertTrue(any(x.value.startswith("AC-01: Failed") for x in app.text))
+                for bad in (raw + b" ", None):
+                    if bad is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(bad)
+                    app.button(key="studio_refresh_status").click().run()
+                    self.assertTrue(any("could not be verified" in x.value for x in app.warning))
+                    self.assertFalse(any(": Failed (" in x.value or ": Passed (" in x.value for x in app.text))
+
+    def test_even_pinned_records_reject_unknown_duplicate_or_authority_fields(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "acceptance.json"
+            original = json.loads((ROOT / "docs/examples/studio-long-brief-acceptance.json").read_bytes())
+            stub = {"mode": "draft_project_plan",
+                    "evidence": {"review_packet_sha256": original["review_packet_sha256"]},
+                    "acceptance_checklist": [{"id": f"AC-{i:02}"} for i in (1, 2, 3)]}
+            for changes in ({"results": [original["results"][0]] * 2},
+                            {"results": [{**original["results"][0], "id": "AC-99"}]},
+                            {"release_authorized": True},
+                            {"source": {**original["source"], "job_id": None}}):
+                raw = json.dumps({**original, **changes}).encode()
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    read_acceptance(path, sha256(raw).hexdigest(), stub)
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()

@@ -10,6 +10,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
+from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
 from studio_run_status import review_snapshot
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -90,6 +91,30 @@ def render_timeline(snapshot):
                 st.text(CATALOG[label])
     st.caption("This is a snapshot of your session’s latest submission, not a background job monitor.")
     st.button("Refresh status", key="studio_refresh_status", help="Recheck evidence without running any role.")
+
+
+def render_acceptance(handoff):
+    st.subheader("Project test results")
+    path = os.environ.get("AGENTS365_ACCEPTANCE_RECORD")
+    digest = os.environ.get("AGENTS365_ACCEPTANCE_SHA256")
+    if not path and not digest:
+        st.caption("No project test evidence configured. No acceptance checks are verified.")
+        return
+    try:
+        if not path or not digest:
+            raise ValueError("Operator pin and record must both be configured.")
+        results = read_acceptance(path, digest, handoff)
+    except (OSError, ValueError):
+        st.warning("Project test evidence could not be verified for this review. No results were applied.")
+        return
+    st.caption("Operator-verified CI record. Studio did not run these tests or approve release.")
+    st.text(f"{results['repository']} @ {results['candidate_commit']}")
+    st.link_button(f"Open GitHub Actions job (attempt {results['run_attempt']})", results["source_url"])
+    st.caption("Recorded CI log SHA-256: " + results["job_log_sha256"])
+    labels = {"passed": "Passed", "failed": "Failed", "missing": "No evidence supplied"}
+    for row in results["outcomes"]:
+        check = f" ({row['check']})" if row["check"] else ""
+        st.text(f"{row['id']}: {labels[row['outcome']]}{check}")
 
 
 graph_mode = st.checkbox("Use LangGraph role routing", help="Uses the same evidence and approval rules.")
@@ -176,12 +201,14 @@ if handoff:
     st.text(handoff["brief"]["goal"])
     if handoff["scope"]["requested_constraints"]:
         st.text("Requested constraints: " + handoff["scope"]["requested_constraints"])
-    st.text("Acceptance checklist")
+    st.text("Acceptance checklist (draft)")
     for item in handoff["acceptance_checklist"]:
         st.text(f"{item['id']}: {item['requirement']} (not run on a real project)")
     st.text(handoff["next_human_decision"])
     st.download_button("Download build handoff", json.dumps(handoff, indent=2),
                        file_name="agents365-build-handoff.json", mime="application/json")
+    if handoff["mode"] == "draft_project_plan":
+        render_acceptance(handoff)
 else:
     with st.expander("Engineering team"):
         for label in CATALOG.values():

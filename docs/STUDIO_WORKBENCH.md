@@ -38,3 +38,52 @@ separately; those checks cannot be counted as evidence for a real build. The
 handoff is not an executable work order and cannot grant execution or release
 authority. It is withheld when the reviewed packet does not match the exact
 verified local receipts.
+
+## Compare planned work with observed tests
+
+The optional **Project test results** panel shows passed and failed checks
+from a local operator-pinned record for the exact verified review packet.
+The panel names the tested candidate commit and CI job. If a criterion has no
+mapped result, it says **No evidence supplied**; a green job does not pass
+every criterion. A missing, changed, or different packet's record is never
+applied. The draft handoff, execution permissions, and release gates do not
+change.
+
+Before pinning a record, the operator independently checks the CI service's
+run attempt, job, and candidate commit, reads the job log, and maps only
+observed test outcomes to the review's criterion IDs. Record the SHA-256 of
+the exact UTF-8 log inspected and keep that log with the operator's evidence.
+The configured pin authenticates bytes against this operator decision; it
+does not independently authenticate the CI issuer. Studio does not fetch the
+URL or run test commands. Do not accept a digest delivered alongside an
+unverified record as authority. Configure the record and digest on the
+local server, not in the browser. No result is carried over to a new review.
+
+For a working example, use the
+[long-brief fix record](examples/studio-long-brief-acceptance.json), from the
+[actual Orchestrator CI job](https://github.com/prasanthihomescapes-sys/Agents_365/actions/runs/47245680212/job/144748232824)
+on commit `13bf341cfb1bc07f5281a02f23bb074e65417f5e`. Start from the repo root:
+
+```sh
+export AGENTS365_ACCEPTANCE_RECORD=docs/examples/studio-long-brief-acceptance.json
+export AGENTS365_ACCEPTANCE_SHA256=1a15d6fcf64ee0b4a22f129eb46650968f599e824bced94fa8115f928c78f585
+python -m streamlit run studio_app.py --server.address 127.0.0.1
+```
+
+Re-enter the original brief exactly, with LangGraph role routing enabled:
+
+- Title: Engineering Studio rejects valid long goals
+- Type: Bug fix
+- Goal: Fix the Engineering Studio intake-to-handoff mismatch. The form accepts up to 2000 characters for a goal, but the requirements analyst copies the entire goal into a summary with a smaller output limit. A valid brief can therefore stop midway with no build handoff. Preserve the full goal as the authoritative input, make the requirements summary a labeled-length preview, and test through the real form.
+- Acceptance criteria, one per line:
+
+  ```text
+  The actual Studio form completes for valid 901 and 2000 character goals, using deterministic and LangGraph routing respectively.
+  The original goal is preserved verbatim in the handoff and bound to the same 15 role receipts.
+  Previously valid goals are unchanged, and handoff explicitly grants no execution or release authority.
+  ```
+
+- Constraints: Keep the existing payload and output schemas, checks, permissions, and browser session boundary.
+
+The matched record supplies results for AC-01 and AC-02. It deliberately
+does not claim the complete AC-03 result from that job.
