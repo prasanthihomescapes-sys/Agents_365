@@ -17,6 +17,7 @@ from studio_build_brief import build_brief
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_replay_workbench import execute_replay, verified_replay
+from studio_prebuild_skills import SkillBlocked
 from studio_review_feedback import (
     MAX_NOTE, prepare_revision_intake, read_feedback_records, revision_draft, save_feedback,
 )
@@ -181,6 +182,8 @@ def render_replay(packet, handoff):
         st.session_state.pop(saved_key, None)
         try:
             st.session_state[saved_key] = execute_replay(ready, packet)
+        except SkillBlocked as exc:
+            st.error("Engineering run blocked: " + str(exc))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             st.error("The replay could not be confirmed. Check its local evidence before trying again.")
     result = st.session_state.get(saved_key)
@@ -195,6 +198,14 @@ def render_replay(packet, handoff):
             st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
             st.subheader("Staged candidate")
             show_candidate(view)
+            if team := result.get("team"):
+                with st.expander("What the engineering agents ran"):
+                    for step in team["steps"]:
+                        st.text(step["role"].title() + ": " + step["skill"])
+                    st.text(f"{len(team['criteria'])} acceptance criteria pinned to the Builder run.")
+                    for row in team["components"]:
+                        st.text(row["path"] + ": " + row["analysis"].replace("_", " "))
+                    st.caption("Independent QA still needs its own authorization and run.")
             render_independent_qa(result["review_record"], packet)
             render_revision_evidence(ready, result["review_record"], packet)
             render_review_feedback(ready, result["review_record"], packet)

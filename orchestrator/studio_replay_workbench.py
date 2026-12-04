@@ -10,6 +10,7 @@ from studio_candidate_preview import prepare_record
 from studio_model_replay import ReplayBuilder, Route, decode_patch
 from studio_model_replay_cli import make_plan, read_response, verified_contract
 from studio_packet_verify import is_digest, keys, object_pairs, reject_constant
+from studio_prebuild_skills import coordinate
 
 VERSION = "studio-approved-replay-v1"
 CONFIG_FIELDS = {"version", "source_checkout", "jobs_root", "order", "child", "plan",
@@ -56,8 +57,11 @@ def verified_replay(path, digest, packet, handoff):
 def execute_replay(ready, packet):
     """Called only on an explicit click after the matching replay was verified."""
     order = ready["order_envelope"]
-    staged = dispatch(ready["repo"], ready["jobs"], packet, order["work_order"], order["work_order_sha256"],
-                      ready["contract"], ready["contract_pin"], ready["adapter"])
+    def stage(scope):
+        return dispatch(ready["repo"], ready["jobs"], packet, order["work_order"], scope["work_order_sha256"],
+                        ready["contract"], scope["contract_sha256"], ready["adapter"])
+
+    staged, team = coordinate(ready, packet, stage)
     raw = prepare_record(packet, order, staged, order["work_order_sha256"], staged["receipt_sha256"])
     return {"review_record": json.loads(raw), "approved_config_sha256": ready["approved_config_sha256"],
-            "reused": staged["reused_staged_candidate"]}
+            "reused": staged["reused_staged_candidate"], "team": team}

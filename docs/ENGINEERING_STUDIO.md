@@ -79,3 +79,22 @@ v1 exports remain verifiable without claiming the new roles ran.
 Once someone has approved an exact scope, use
 [the staged-patch work-order checker](STUDIO_WORK_ORDERS.md) before handing
 the candidate to the independent reviewer.
+
+## Working skills on a real Builder run
+
+The local workbench's **Run approved offline replay** now runs a deterministic
+LangGraph chain. Requirements verifies the authoritative PRD and fingerprints
+each acceptance criterion. Delivery revalidates the exact work order and
+projects the approved Builder dispatch. Architecture reads the selected Git
+objects and parses Python component and import facts. No source outside the
+approved paths is inspected. The Builder receives the resulting dispatch only
+after all three checks succeed, then stages the patch through the existing
+isolated path. The workbench shows the versions and completed steps beside
+the patch. Missing or changed scope stops the run; these roles cannot broaden
+the scope or grant permissions. A missing base file, non-Python file or
+unparseable existing Python source is reported distinctly.
+
+These are bounded skills: Python structure is not a complete design review,
+and checking the PRD digest does not prove its acceptance criteria passed.
+Independent QA still needs its own approved run. Other teams' versioned
+execution skills are not enabled by this change.

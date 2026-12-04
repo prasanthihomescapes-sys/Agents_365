@@ -446,13 +446,17 @@ class StudioWorkbenchTests(unittest.TestCase):
             repo.mkdir()
             bounded_git(repo, "init", "--quiet")
             bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            existing = "orchestrator/existing_support.py"
+            (repo / "orchestrator").mkdir()
+            (repo / existing).write_text("import math\ndef existing_computation():\n    return math.sqrt(4)\n")
+            bounded_git(repo, "add", "--", existing)
             bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "commit", "--allow-empty", "-qm", "base")
             app = self.submit_repo_review()
             packet = app.session_state["studio_result"]
             name = "orchestrator/replay_workbench_probe.py"
-            order = draft(repo, packet, fingerprint(packet), [name], 1800)
-            child = prepare_builder(repo, packet, order["work_order"], order["work_order_sha256"], [name])
+            order = draft(repo, packet, fingerprint(packet), [name, existing], 1800)
+            child = prepare_builder(repo, packet, order["work_order"], order["work_order_sha256"], [name, existing])
             route = Route("openai_direct", "synthetic-test", 256)
             plan = make_plan(route, child["contract"], child["contract_sha256"])
             diff = (f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n"
@@ -490,12 +494,35 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app.button(key="studio_refresh_status").click().run()
                 self.assertFalse((root / "jobs").exists())
                 self.assertFalse(patch_visible())
+                from studio_prebuild_skills import SkillBlocked
+                with patch("studio_prebuild_skills.inspect_components",
+                           side_effect=SkillBlocked("Approved source evidence missing.")), patch(
+                           "studio_replay_workbench.dispatch", side_effect=AssertionError("must not stage")) as builder:
+                    app.button(key="studio_run_approved_replay").click().run()
+                    builder.assert_not_called()
+                self.assertTrue(any("source evidence missing" in x.value for x in app.error))
+                self.assertFalse((root / "jobs").exists())
                 app.button(key="studio_run_approved_replay").click().run()
                 self.assertFalse(app.exception)
                 self.assertTrue(patch_visible())
                 self.assertTrue(any("staged for review" in msg.value for msg in app.success))
                 first = app.session_state["studio_offline_replay_result"]
                 self.assertFalse(first["review_record"]["receipt"]["release_authorized"])
+                team = first["team"]
+                self.assertEqual(team["routing"], "deterministic_langgraph")
+                self.assertEqual([step["skill"] for step in team["steps"]], ["requirements.prd-binding@1",
+                    "delivery.scoped-dispatch@1", "architecture.base-components@1", "build.offline-replay@1"])
+                self.assertEqual(team["steps"][-1]["output_sha256"], first["review_record"]["receipt_sha256"])
+                self.assertEqual(team["criteria"], [
+                    {"id": f"AC-{i:02}", "requirement_sha256": fingerprint(rule)}
+                    for i, rule in enumerate(packet["request"]["criteria"], 1)])
+                sources = {row["path"]: row for row in team["components"]}
+                self.assertEqual(sources[name]["analysis"], "planned_new_file")
+                self.assertEqual(sources[existing]["symbols"],
+                                 [{"name": "existing_computation", "line": 2, "kind": "FunctionDef"}])
+                self.assertEqual(sources[existing]["imports"], ["math"])
+                self.assertIs(team["release_authorized"], False)
+                self.assertTrue(any(x.value == "Architecture: architecture.base-components@1" for x in app.text))
 
                 record = first["review_record"]
                 capsule = prepare(Path(record["candidate_path"]), packet, order["work_order"],
