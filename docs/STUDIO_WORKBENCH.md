@@ -186,3 +186,16 @@ response bytes. Merely opening or refreshing the screen never stages a patch.
 An explicit repeated click reuses the same staged candidate. Mismatch, drift
 or expiry hides the action and stale preview. The browser does not publish or
 deploy anything, grant approval, or run the staged code.
+
+### Request changes on the staged patch
+
+After inspecting the in-app replay, use **Request changes** to record what
+the next revision needs. Studio saves the note against the exact work order,
+review and staged receipt in the operator's private jobs directory. It shows
+recent notes for that candidate while the evidence remains current. Repeating
+the same note does not create another record. A different or stale candidate
+cannot receive the old note.
+
+A note is not an approval, authenticated sign-off, new work order, or a builder
+instruction. Nothing runs or sends automatically. Use only non-sensitive
+notes and keep the private jobs directory under the operator's control.

@@ -494,6 +494,21 @@ class StudioWorkbenchTests(unittest.TestCase):
                 first = app.session_state["studio_offline_replay_result"]
                 self.assertFalse(first["review_record"]["receipt"]["release_authorized"])
 
+                note = "Add an example for a missing owner."
+                receipt = first["review_record"]["receipt_sha256"]
+                feedback_key = "studio_feedback_note_" + receipt
+                for replayed_note in (False, True):
+                    app.text_area(key=feedback_key).set_value(note)
+                    with patch("studio_replay_workbench.execute_replay",
+                               side_effect=AssertionError("feedback is not a build")) as call:
+                        next(x for x in app.button if x.label == "Save change request").click().run()
+                    call.assert_not_called()
+                    self.assertFalse(app.exception)
+                    self.assertFalse(app.error)
+                    self.assertEqual(sum(x.value == note for x in app.text), 1)
+                    expected = "already saved" if replayed_note else "Change request saved."
+                    self.assertTrue(any(expected in x.value for x in app.success))
+
                 with patch("studio_replay_workbench.execute_replay", side_effect=AssertionError("not a click")) as call:
                     app.button(key="studio_refresh_status").click().run()
                 call.assert_not_called()
@@ -505,6 +520,8 @@ class StudioWorkbenchTests(unittest.TestCase):
                 response.write_bytes(raw_response + b" ")
                 app.button(key="studio_refresh_status").click().run()
                 self.assertFalse(patch_visible())
+                self.assertFalse(any(x.value == note for x in app.text))
+                self.assertFalse(any(x.label == "Save change request" for x in app.button))
                 self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
                 response.write_bytes(raw_response)
                 with patch("studio_builder_handoff.time.time", return_value=order["work_order"]["expires_at"]):

@@ -5,6 +5,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from sqlite3 import Error as FeedbackStoreError
 
 import streamlit as st
 
@@ -16,6 +17,7 @@ from studio_build_brief import build_brief
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_replay_workbench import execute_replay, verified_replay
+from studio_review_feedback import MAX_NOTE, read_feedback, save_feedback
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -185,7 +187,36 @@ def render_replay(packet, handoff):
             st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
             st.subheader("Staged candidate")
             show_candidate(view)
+            render_review_feedback(ready, result["review_record"], packet)
     return True
+
+
+def render_review_feedback(ready, record, packet):
+    st.subheader("Request changes")
+    st.caption("A local note for this exact candidate. It does not approve or restart the build.")
+    receipt = record["receipt_sha256"]
+    with st.form("studio_feedback_" + receipt, clear_on_submit=True):
+        note = st.text_area("What should change?", max_chars=MAX_NOTE, key="studio_feedback_note_" + receipt)
+        submitted = st.form_submit_button("Save change request")
+    if submitted:
+        if not note.strip():
+            st.warning("Enter a revision note before saving.")
+        else:
+            try:
+                saved = save_feedback(ready, record, packet, note)
+            except (OSError, ValueError, RuntimeError, FeedbackStoreError):
+                st.error("Change request not saved. Recheck the staged candidate before retrying.")
+                return
+            st.success("Change request saved." if saved else "This change request is already saved.")
+    try:
+        notes = read_feedback(ready, record, packet)
+    except (OSError, ValueError, RuntimeError, FeedbackStoreError):
+        st.warning("Previous change requests could not be verified.")
+        return
+    if notes:
+        st.caption("Recent change requests for this candidate")
+        for note in notes:
+            st.text(note)
 
 
 def render_repository_order(packet, handoff):
