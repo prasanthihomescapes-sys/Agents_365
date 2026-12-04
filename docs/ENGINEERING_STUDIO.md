@@ -82,8 +82,10 @@ the candidate to the independent reviewer.
 
 ## Working skills on a real Builder run
 
-The local workbench's **Run approved offline replay** now runs a deterministic
-LangGraph chain. Requirements verifies the authoritative PRD and fingerprints
+The local workbench's **Run approved offline replay** uses the same ordered
+skills in either routing mode. Select **Use LangGraph role routing** on the
+brief to execute them as a LangGraph chain; the explicit deterministic mode
+does not require LangGraph. Requirements verifies the authoritative PRD and fingerprints
 each acceptance criterion. Delivery revalidates the exact work order and
 projects the approved Builder dispatch. Architecture reads the selected Git
 objects and parses Python component and import facts. No source outside the

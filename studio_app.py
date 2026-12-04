@@ -181,7 +181,8 @@ def render_replay(packet, handoff):
     if st.button("Run approved offline replay", key="studio_run_approved_replay"):
         st.session_state.pop(saved_key, None)
         try:
-            st.session_state[saved_key] = execute_replay(ready, packet)
+            st.session_state[saved_key] = execute_replay(
+                ready, packet, langgraph=st.session_state.get("studio_run_engine") == "LangGraph")
         except SkillBlocked as exc:
             st.error("Engineering run blocked: " + str(exc))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):

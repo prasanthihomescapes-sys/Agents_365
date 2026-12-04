@@ -54,14 +54,14 @@ def verified_replay(path, digest, packet, handoff):
             "adapter": ReplayBuilder(route, wire["request_sha256"], body), "approved_config_sha256": digest}
 
 
-def execute_replay(ready, packet):
+def execute_replay(ready, packet, *, langgraph=False):
     """Called only on an explicit click after the matching replay was verified."""
     order = ready["order_envelope"]
     def stage(scope):
         return dispatch(ready["repo"], ready["jobs"], packet, order["work_order"], scope["work_order_sha256"],
                         ready["contract"], scope["contract_sha256"], ready["adapter"])
 
-    staged, team = coordinate(ready, packet, stage)
+    staged, team = coordinate(ready, packet, stage, langgraph=langgraph)
     raw = prepare_record(packet, order, staged, order["work_order_sha256"], staged["receipt_sha256"])
     return {"review_record": json.loads(raw), "approved_config_sha256": ready["approved_config_sha256"],
             "reused": staged["reused_staged_candidate"], "team": team}

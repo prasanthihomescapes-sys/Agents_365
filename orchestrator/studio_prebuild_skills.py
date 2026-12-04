@@ -5,7 +5,6 @@ import hmac
 from core import fingerprint
 from studio_builder_context import sources
 from studio_builder_handoff import bounded_git, prepare_builder
-from studio_langgraph import run_roles
 from studio_packet_verify import is_digest
 from studio_work_order import packet_proof
 
@@ -90,8 +89,9 @@ def inspect_components(repo, scope):
     return evidence
 
 
-def coordinate(ready, packet, dispatch):
-    """Deterministic, ordered LangGraph execution. Only the final node can stage."""
+def coordinate(ready, packet, dispatch, *, langgraph):
+    """Run the same deterministic sequence in the selected routing engine."""
+    need(type(langgraph) is bool, "The routing engine must be selected explicitly.")
     artifacts, trace = {}, []
     order = ready["order_envelope"]["work_order"]
 
@@ -127,9 +127,14 @@ def coordinate(ready, packet, dispatch):
             record(role, made, made["receipt_sha256"])
         return True
 
-    need(run_roles(tuple(SKILLS), step) is None and len(trace) == len(SKILLS),
-         "The deterministic team stopped before completing the Builder step.")
-    outcome = {"workflow": "studio-prebuild-v1", "routing": "deterministic_langgraph", "steps": trace,
+    if langgraph:
+        from studio_langgraph import run_roles
+        complete = run_roles(tuple(SKILLS), step) is None
+    else:
+        complete = all(step(role) is True for role in SKILLS)
+    need(complete and len(trace) == len(SKILLS), "The deterministic team stopped before completing the Builder step.")
+    outcome = {"workflow": "studio-prebuild-v1", "routing": "deterministic_langgraph" if langgraph else "deterministic",
+               "steps": trace,
                "criteria": artifacts["requirements"]["criteria"],
                "components": artifacts["architecture"]["components"],
                "next_gate": artifacts["delivery"]["next_gate"], "release_authorized": False}
