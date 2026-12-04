@@ -122,3 +122,18 @@ no supported file was changed. A result is scoped to staged Git blobs, not
 an approval of production infrastructure, dependencies, or network access.
 The staged workbench withholds patch text when credential screening finds a
 match or cannot finish, while still displaying redacted findings and paths.
+
+### Candidate review and release handoff
+
+The code reviewer compares public top-level Python definitions in the frozen before/after blobs.
+A removed definition stops this candidate before QA; the check is not a full compatibility review.
+The technical writer checks new relative Markdown link targets (inline links and reference
+definitions outside fenced blocks) against the same candidate's Git manifest. It does not fetch
+external links or validate heading anchors.
+
+After the separately approved independent QA run, Reliability matches the Builder dispatch and
+receipt, then derives the snapshot digest again from the approved candidate. It checks that the
+QA result refers to that snapshot and its approved test capsule. Release consumes the reconciled
+result and rechecks the specialist findings; a passing run is only ready for **human release
+review**, never approved for release. Both routes are read-only at this point and a missing or
+unverified result cannot be promoted. No credential, push, merge, or deployment is granted.

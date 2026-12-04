@@ -12,6 +12,7 @@ from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_p
 from studio_candidate_preview import prepare_record
 from studio_candidate_skills import APPLICATION, candidate_quality, data_result, ux_result
 from studio_delivery_skills import ci, infrastructure, network, security
+from studio_review_skills import docs, review
 from studio_work_order import draft
 
 UI = "studio_app.py"
@@ -68,9 +69,10 @@ class StudioCandidateSkillTests(unittest.TestCase):
                 self.assertEqual([x["skill"] for x in quality["checks"]],
                                  ["ux.streamlit-control-labels@1", "data.structured-artifact-validation@1",
                                   "infrastructure.container-base-pins@1", "network.container-exposure-delta@1",
-                                  "security.redacted-credential-scan@1", "ci.syntax-and-dependency-lock@1"])
+                                  "security.redacted-credential-scan@1", "ci.syntax-and-dependency-lock@1",
+                                  "review.python-public-definitions@1", "docs.staged-local-links@1"])
                 self.assertEqual([x["status"] for x in quality["checks"]],
-                                 ["passed" if ok else "failed"] * 2 + ["not_applicable"] * 2 + ["passed"] * 2)
+                                 ["passed" if ok else "failed"] * 2 + ["not_applicable"] * 2 + ["passed"] * 3 + ["not_applicable"])
                 self.assertEqual(quality["blocks_qa"], not ok)
                 self.assertFalse(quality["release_authorized"])
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
@@ -102,3 +104,20 @@ class StudioCandidateSkillTests(unittest.TestCase):
         lock = "orchestrator/requirements-ci.lock"
         self.assertFalse(ci(lock, b"", b"demo==1.0 --hash=sha256:" + b"a" * 64 + b"\n")["findings"])
         self.assertTrue(ci(lock, b"", b"demo>=1.0\n")["findings"])
+
+    def test_review_flags_removed_public_python_definitions_without_importing(self):
+        before = b"def current(): pass\ndef _internal(): pass\nclass Public: pass\n"
+        after = b"raise RuntimeError('must not run')\nasync def current(): pass\n"
+        result = review(UI, before, after)
+        self.assertEqual(result["findings"], [
+            {"code": "public_definition_removed", "path": UI, "definition": "Public"}])
+
+    def test_docs_validate_new_inline_and_reference_targets_only(self):
+        before = b"[Legacy](missing.md)\n"
+        after = before + (b"[Source](../orchestrator/tool.py#usage)\n[External](https://example.invalid/)\n"
+                          b"[reference]: new%20guide.md\n[Outside](../../missing.py)\n"
+                          b"```md\n[Example](not-an-actual-link.md)\n```\n")
+        targets = {"orchestrator/tool.py", "docs/new guide.md"}
+        result = docs("docs/readme.md", before, after, targets.__contains__)
+        self.assertEqual(result["findings"], [
+            {"code": "new_local_doc_target_missing", "path": "docs/readme.md", "line": 5}])

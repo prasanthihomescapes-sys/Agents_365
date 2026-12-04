@@ -1,4 +1,4 @@
-"""UX and Data skills that inspect the Builder's frozen staged blobs, never run them."""
+"""Scoped specialist skills inspect the Builder's frozen staged blobs, never run them."""
 import ast
 from collections import Counter
 import csv
@@ -11,9 +11,11 @@ from studio_application_gate import verify_contract
 from studio_builder_handoff import bounded_git
 from studio_packet_verify import object_pairs, reject_constant
 from studio_delivery_skills import CHECKS as DELIVERY_CHECKS, SKILLS as DELIVERY_SKILLS, applies
+from studio_review_skills import SKILLS as REVIEW_SKILLS, docs, review
+from studio_verification_runner import snapshot_entries
 from studio_work_order import check
 
-SKILLS = {"ux": "ux.streamlit-control-labels@1", "data": "data.structured-artifact-validation@1", **DELIVERY_SKILLS}
+SKILLS = {"ux": "ux.streamlit-control-labels@1", "data": "data.structured-artifact-validation@1", **DELIVERY_SKILLS, **REVIEW_SKILLS}
 WIDGETS = {"button", "checkbox", "color_picker", "date_input", "download_button", "file_uploader",
            "form_submit_button", "link_button", "multiselect", "number_input", "radio", "selectbox",
            "select_slider", "slider", "text_area", "text_input", "time_input", "toggle"}
@@ -122,6 +124,15 @@ def candidate_quality(record, packet, *, langgraph):
         return read[oid]
 
     results = []
+    manifest = None
+
+    def exists(path):
+        nonlocal manifest
+        if manifest is None:
+            files = {path for path, _ in snapshot_entries(repo, scope)}
+            folders = {str(parent) for path in files for parent in Path(path).parents}
+            manifest = files | folders
+        return path in manifest
 
     def run(role):
         files = []
@@ -135,6 +146,10 @@ def candidate_quality(record, packet, *, langgraph):
                 if not applies(role, path):
                     continue
                 outcome = DELIVERY_CHECKS[role](path, blob(row["before_blob"]), blob(row["after_blob"]))
+            elif role == "code_review" and path.endswith(".py"):
+                outcome = review(path, blob(row["before_blob"]), blob(row["after_blob"]))
+            elif role == "docs" and path.lower().endswith(".md"):
+                outcome = docs(path, blob(row["before_blob"]), blob(row["after_blob"]), exists)
             elif role == "ux" and path.endswith(".py"):
                 try:
                     outcome = ux_result(path, blob(row["before_blob"]), blob(row["after_blob"]))
@@ -159,6 +174,6 @@ def candidate_quality(record, packet, *, langgraph):
         raise ValueError("Candidate quality routing mode is missing.")
     if len(results) != len(SKILLS) or check(repo, packet, order, pin) != scope:
         raise ValueError("Candidate changed during staged-patch skills.")
-    return {"version": "studio-candidate-quality-v2", "candidate_sha256": scope["candidate_sha256"],
+    return {"version": "studio-candidate-quality-v3", "candidate_sha256": scope["candidate_sha256"],
             "builder_receipt_sha256": record["receipt_sha256"], "checks": results,
             "blocks_qa": any(r["status"] == "failed" for r in results), "release_authorized": False}

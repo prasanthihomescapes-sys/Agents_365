@@ -23,6 +23,7 @@ from studio_review_feedback import (
 )
 from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
+from studio_release_skills import review_handoff
 from studio_team_qa import execute_qa, load_capsule, ready_for_qa
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -216,7 +217,7 @@ def render_replay(packet, handoff):
                         st.text(row["path"] + ": " + row["analysis"].replace("_", " "))
                     st.caption("Independent QA still needs its own authorization and run.")
             if render_candidate_quality(result.get("quality"), result["review_record"], view):
-                render_independent_qa(result["review_record"], packet)
+                render_independent_qa(result["review_record"], packet, result)
             else:
                 st.session_state.pop("studio_qa_result", None)
             render_revision_evidence(ready, result["review_record"], packet)
@@ -237,14 +238,15 @@ def render_candidate_quality(quality, record, view):
                 location = finding["path"]
                 if "line" in finding:
                     location += f":{finding['line']}"
-                st.text(location + ": " + finding["code"].replace("_", " "))
+                detail = f" ({finding['definition']})" if "definition" in finding else ""
+                st.text(location + ": " + finding["code"].replace("_", " ") + detail)
     if quality["blocks_qa"]:
         st.warning("Fix the flagged changes before sending this candidate to QA.")
         return False
     return True
 
 
-def render_independent_qa(record, packet):
+def render_independent_qa(record, packet, replay):
     st.subheader("Independent QA")
     key = "studio_qa_result"
     path = os.environ.get("AGENTS365_STUDIO_QA_CAPSULE")
@@ -277,11 +279,28 @@ def render_independent_qa(record, packet):
     if saved is None:
         return
     result = saved[1]
+    try:
+        handoff = review_handoff(record, packet, replay, capsule, digest, result, run_id,
+                                 langgraph=replay["langgraph"])
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        handoff = None
+    if not handoff or handoff["steps"]["operations"]["outcome"] != "reconciled":
+        st.warning("QA evidence could not be reconciled with this candidate. Release review is blocked.")
+        if handoff:
+            st.text(handoff["steps"]["operations"]["outcome"].replace("_", " "))
+        return
     if result["status"] == "verification_passed" and result["test_suite_passed"] is True:
         st.success("Independent Studio test suite passed for this patch.")
     else:
         st.error("Independent Studio tests failed. This patch has not passed QA.")
     st.text("Test output SHA-256: " + result["output_sha256"])
+    st.subheader("Release review")
+    for step in handoff["steps"].values():
+        st.text(f"{step['skill']}: {step['outcome'].replace('_', ' ')}")
+    if handoff["status"] == "ready_for_human_review":
+        st.success("Candidate ready for human release review. No release is authorized.")
+    else:
+        st.warning("Candidate not ready for human release review.")
     st.caption("This result does not approve release.")
     st.download_button("Download QA result", json.dumps(result, indent=2),
                        file_name="agents365-qa-result.json", mime="application/json", on_click="ignore")

@@ -70,4 +70,5 @@ def execute_replay(ready, packet, *, langgraph=False):
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         quality = None
     return {"review_record": record, "approved_config_sha256": ready["approved_config_sha256"],
-            "reused": staged["reused_staged_candidate"], "team": team, "quality": quality}
+            "reused": staged["reused_staged_candidate"], "team": team, "quality": quality,
+            "dispatch": staged["dispatch"], "dispatch_sha256": staged["dispatch_sha256"], "langgraph": langgraph}

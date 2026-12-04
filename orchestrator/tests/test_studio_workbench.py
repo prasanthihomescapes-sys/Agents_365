@@ -540,7 +540,15 @@ class StudioWorkbenchTests(unittest.TestCase):
                         engine.assert_called_once()
                     self.assertTrue(any("QA did not complete" in x.value for x in app.error))
 
+                    from studio_verification_runner import snapshot_digest, snapshot_entries
+                    from studio_work_order import check
+                    staged_repo = Path(record["candidate_path"])
+                    scope = check(staged_repo, packet, record["work_order"], record["work_order_sha256"])
+                    snapshot = snapshot_digest(snapshot_entries(staged_repo, scope))
                     template = {"capsule_sha256": capsule["capsule_sha256"],
+                                "snapshot_sha256": snapshot, "image_id": capsule["capsule"]["image_id"],
+                                "profile": "studio-unit", "runtime": "local_docker_only",
+                                "output_bytes": 1, "exit_code": 1,
                                 "candidate_sha256": record["receipt"]["candidate_sha256"],
                                 "output_sha256": "a" * 64, "release_authorized": False,
                                 "test_suite_passed": False, "status": "verification_failed"}
@@ -548,6 +556,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                         app.button(key=qa_key).click().run()
                         engine.assert_called_once()
                         self.assertTrue(any("Independent Studio tests failed" in x.value for x in app.error))
+                        self.assertTrue(any("not ready for human release review" in x.value for x in app.warning))
                         app.button(key="studio_refresh_status").click().run()
                         engine.assert_called_once()
                         self.assertFalse(any(x.key == qa_key for x in app.button))
@@ -557,12 +566,28 @@ class StudioWorkbenchTests(unittest.TestCase):
                         self.assertFalse(any(x.key == qa_key for x in app.button))
                     app.button(key="studio_refresh_status").click().run()
                     with patch("studio_team_qa.run",
-                               return_value={**template, "status": "verification_passed", "test_suite_passed": True}):
+                               return_value={**template, "status": "verification_passed", "test_suite_passed": True, "exit_code": 0}):
                         app.button(key=qa_key).click().run()
                     self.assertTrue(any("Independent Studio test suite passed" in x.value for x in app.success))
                     result = app.session_state["studio_qa_result"][1]
                     self.assertEqual(record["receipt_sha256"], result["builder_receipt_sha256"])
                     self.assertIs(result["release_authorized"], False)
+                    self.assertTrue(any("ready for human release review" in x.value for x in app.success))
+                    from studio_release_skills import review_handoff
+                    run_id = app.session_state["studio_qa_result"][0]
+                    expected_state = (record, packet, first, capsule["capsule"], capsule["capsule_sha256"])
+                    wrong = review_handoff(*expected_state, {**result, "snapshot_sha256": "7" * 64},
+                                           run_id, langgraph=False)
+                    self.assertEqual(wrong["steps"]["operations"]["outcome"], "qa_evidence_unverified")
+                    self.assertIs(wrong["release_authorized"], False)
+                    bad_dispatch = review_handoff(record, packet, {**first, "dispatch_sha256": "1" * 64},
+                                                  *expected_state[3:], result, run_id, langgraph=False)
+                    self.assertEqual(bad_dispatch["steps"]["operations"]["outcome"], "builder_dispatch_unverified")
+                    missing = review_handoff(*expected_state, None, run_id, langgraph=False)
+                    self.assertEqual(missing["steps"]["operations"]["outcome"], "independent_qa_missing")
+                    no_checks = review_handoff(record, packet, {**first, "quality": None},
+                                               *expected_state[3:], result, run_id, langgraph=False)
+                    self.assertEqual(no_checks["status"], "candidate_checks_missing_or_failed")
                 app.button(key="studio_refresh_status").click().run()
                 self.assertNotIn("studio_qa_result", app.session_state)
 
