@@ -4,6 +4,7 @@ from dataclasses import asdict
 import hmac
 import json
 from pathlib import Path
+from stat import S_ISREG
 
 from core import fingerprint
 from studio_builder_dispatch import DispatchBlocked, dispatch
@@ -44,6 +45,29 @@ def read_response(path, expected_sha):
     return raw
 
 
+def evidence_problem(args):
+    paths = [("packet", args.packet), ("work_order", args.order), ("child_contract", args.child)]
+    if args.mode == "run":
+        paths.extend((("replay_plan", args.plan), ("response", args.response)))
+    missing, unreadable = [], []
+    for label, path in paths:
+        try:
+            mode = path.stat().st_mode
+        except FileNotFoundError:
+            missing.append(label)
+        except OSError:
+            unreadable.append(label)
+        else:
+            if not S_ISREG(mode):
+                unreadable.append(label)
+    if not missing and not unreadable:
+        return None
+    only_missing_response = missing == ["response"] and not unreadable
+    return {"status": "offline_replay_blocked",
+            "reason": "response_file_or_pin_missing" if only_missing_response else "missing_or_unverified_inputs",
+            "missing_evidence": missing, "unreadable_evidence": unreadable, "release_authorized": False}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     shared = argparse.ArgumentParser(add_help=False)
@@ -67,6 +91,10 @@ def main(argv=None):
     run.add_argument("--response-sha256", required=True)
     run.add_argument("--jobs-root", type=Path, required=True)
     args = parser.parse_args(argv)
+    problem = evidence_problem(args)
+    if problem is not None:
+        print(json.dumps(problem))
+        return 1
     try:
         packet = load_packet(args.packet)
         order = load_packet(args.order)["work_order"]

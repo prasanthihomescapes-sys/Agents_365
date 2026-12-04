@@ -75,6 +75,18 @@ class ReplayCLI(unittest.TestCase):
         self.assertEqual(bounded_git(first["candidate_path"], "show", f":{TARGET}"), b"STUDIO_REPLAY = True\n")
         self.assertEqual(bounded_git(self.repo, "status", "--porcelain"), b"")
 
+    def test_lists_missing_and_nonfile_inputs_without_disclosing_locations(self):
+        (self.root / "packet").unlink()
+        (self.root / "child").unlink()
+        (self.root / "child").mkdir()
+        result = self.stage("0" * 64, code=1)
+        self.assertEqual(result["reason"], "missing_or_unverified_inputs")
+        self.assertEqual(result["missing_evidence"], ["packet", "response"])
+        self.assertEqual(result["unreadable_evidence"], ["child_contract"])
+        self.assertNotIn(str(self.root), json.dumps(result))
+        self.assertFalse(result["release_authorized"])
+        self.assertFalse((self.root / "jobs").exists())
+
     def test_missing_changed_or_refused_response_and_bad_plan_leave_no_candidate(self):
         self.assertEqual(self.stage("0" * 64, code=1)["reason"], "response_file_or_pin_missing")
         raw = self.response_data()
