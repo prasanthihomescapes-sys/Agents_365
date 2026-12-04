@@ -59,6 +59,8 @@ def read_acceptance(path, expected_digest, handoff):
     source_url = (f'https://github.com/{report["repository"]}/actions/runs/'
                   f'{source["run_id"]}/job/{source["job_id"]}')
     return {
+        "review_packet_sha256": report["review_packet_sha256"],
+        "record_sha256": expected_digest,
         "repository": report["repository"],
         "candidate_commit": report["candidate_commit"],
         "source_url": source_url,

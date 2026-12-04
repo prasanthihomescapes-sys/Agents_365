@@ -87,3 +87,17 @@ Re-enter the original brief exactly, with LangGraph role routing enabled:
 
 The matched record supplies results for AC-01 and AC-02. It deliberately
 does not claim the complete AC-03 result from that job.
+
+## Download a decision summary
+
+Under **Project test results**, **Download decision summary** saves a plain-text
+snapshot you can hand to a reviewer. It includes the original scope, each
+criterion's outcome, the exact packet digest, the tested candidate and linked CI
+job when available, and what still needs checking. Failures and missing evidence
+remain separate. An unverifiable record contributes no results. Fictional
+examples and unverified review packets cannot make this download.
+
+The text captures the current render, not a live decision record. Refresh the
+Studio before exporting if evidence may have changed. Before making a decision,
+the reviewer should recheck the exact candidate and source. Passing every test
+does not grant execution or release approval; Studio does not send the summary.

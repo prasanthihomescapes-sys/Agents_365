@@ -12,6 +12,7 @@ from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
+from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_run_status import review_snapshot
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
@@ -99,22 +100,22 @@ def render_acceptance(handoff):
     digest = os.environ.get("AGENTS365_ACCEPTANCE_SHA256")
     if not path and not digest:
         st.caption("No project test evidence configured. No acceptance checks are verified.")
-        return
+        return "not_configured", None
     try:
         if not path or not digest:
             raise ValueError("Operator pin and record must both be configured.")
         results = read_acceptance(path, digest, handoff)
     except (OSError, ValueError):
         st.warning("Project test evidence could not be verified for this review. No results were applied.")
-        return
+        return "unverifiable", None
     st.caption("Operator-verified CI record. Studio did not run these tests or approve release.")
     st.text(f"{results['repository']} @ {results['candidate_commit']}")
     st.link_button(f"Open GitHub Actions job (attempt {results['run_attempt']})", results["source_url"])
     st.caption("Recorded CI log SHA-256: " + results["job_log_sha256"])
-    labels = {"passed": "Passed", "failed": "Failed", "missing": "No evidence supplied"}
     for row in results["outcomes"]:
         check = f" ({row['check']})" if row["check"] else ""
-        st.text(f"{row['id']}: {labels[row['outcome']]}{check}")
+        st.text(f"{row['id']}: {OUTCOME_LABELS[row['outcome']]}{check}")
+    return "verified", results
 
 
 graph_mode = st.checkbox("Use LangGraph role routing", help="Uses the same evidence and approval rules.")
@@ -208,7 +209,10 @@ if handoff:
     st.download_button("Download build handoff", json.dumps(handoff, indent=2),
                        file_name="agents365-build-handoff.json", mime="application/json")
     if handoff["mode"] == "draft_project_plan":
-        render_acceptance(handoff)
+        evidence_status, evidence = render_acceptance(handoff)
+        st.caption("Share this snapshot with a reviewer. It does not record or grant approval.")
+        st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
+                           file_name="agents365-decision-summary.txt", mime="text/plain")
 else:
     with st.expander("Engineering team"):
         for label in CATALOG.values():

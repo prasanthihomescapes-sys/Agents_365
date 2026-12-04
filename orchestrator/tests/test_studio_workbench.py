@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from studio_acceptance import read_acceptance
@@ -166,6 +167,80 @@ class StudioWorkbenchTests(unittest.TestCase):
                 path.write_bytes(raw)
                 with self.assertRaises(ValueError):
                     read_acceptance(path, sha256(raw).hexdigest(), stub)
+
+    def test_decision_summary_is_the_same_review_and_observed_candidate(self):
+        path = ROOT / "docs/examples/studio-long-brief-acceptance.json"
+        pin = sha256(path.read_bytes()).hexdigest()
+        with patch.dict(os.environ, {"AGENTS365_ACCEPTANCE_RECORD": str(path),
+                                     "AGENTS365_ACCEPTANCE_SHA256": pin}), \
+                patch("streamlit.download_button", wraps=st.download_button) as downloads:
+            app = self.submit_long_brief_review()
+            summary = self.downloaded_summary(downloads)
+            self.assertIn("Engineering Studio rejects valid long goals", summary)
+            self.assertIn("13bf341cfb1bc07f5281a02f23bb074e65417f5e", summary)
+            self.assertIn("ad84dcf6a46c60831eb23de5d27981492cfe60a599b4ab70a9ea8d6704bedc0a", summary)
+            self.assertIn("Acceptance record SHA-256: " + pin, summary)
+            self.assertIn("/actions/runs/47245680212/job/144748232824", summary)
+            self.assertIn("2 passed, 0 failed, 1 without evidence", summary)
+            self.assertIn("AC-03 | No evidence supplied", summary)
+            self.assertIn("Execution authorized by this summary: No", summary)
+            self.assertIn("Release authorized by this summary: No", summary)
+
+            downloads.reset_mock()
+            app.text_input[0].set_value("A different review")
+            app.button[0].click().run()
+            summary = self.downloaded_summary(downloads)
+            self.assertIn("could not be verified for this review", summary)
+            self.assertIn("0 passed, 0 failed, 3 without evidence", summary)
+            self.assertNotIn("Tested candidate:", summary)
+
+            downloads.reset_mock()
+            app.button[1].click().run()
+            self.assertFalse(any(c.args[0] == "Download decision summary" for c in downloads.call_args_list))
+
+    def test_decision_summary_withholds_unverified_intake(self):
+        with patch("streamlit.download_button", wraps=st.download_button) as downloads:
+            app = self.submit_long_brief_review()
+            summary = self.downloaded_summary(downloads)
+            self.assertIn("No project test evidence configured.", summary)
+            self.assertNotIn("GitHub Actions job", summary)
+            downloads.reset_mock()
+            with patch("studio_run_status.review_snapshot", return_value={
+                "status": "unverifiable", "verified_roles": [], "expected_role_count": None, "active_role": None,
+            }):
+                app.button(key="studio_refresh_status").click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(any(c.args[0] == "Download decision summary" for c in downloads.call_args_list))
+
+    def test_decision_summary_keeps_failures_and_does_not_turn_passes_into_approval(self):
+        path = ROOT / "docs/examples/studio-long-brief-acceptance.json"
+        report = json.loads(path.read_bytes())
+        checked = report["results"][0]
+        report["results"].append({**checked, "id": "AC-03"})
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "acceptance.json"
+            env = {"AGENTS365_ACCEPTANCE_RECORD": str(path)}
+            with patch("streamlit.download_button", wraps=st.download_button) as downloads:
+                for passed in (True, False):
+                    with self.subTest(all_tests_passed=passed):
+                        checked["outcome"] = "passed" if passed else "failed"
+                        raw = json.dumps(report).encode()
+                        path.write_bytes(raw)
+                        env["AGENTS365_ACCEPTANCE_SHA256"] = sha256(raw).hexdigest()
+                        downloads.reset_mock()
+                        with patch.dict(os.environ, env):
+                            self.submit_long_brief_review()
+                        summary = self.downloaded_summary(downloads)
+                        self.assertIn("Release authorized by this summary: No", summary)
+                        self.assertIn("Execution authorized by this summary: No", summary)
+                        self.assertIn("Have a human review" if passed else "Review failed checks", summary)
+                        self.assertIn("AC-01 | Passed" if passed else "AC-01 | Failed", summary)
+
+    def downloaded_summary(self, downloads):
+        calls = [call for call in downloads.call_args_list if call.args[0] == "Download decision summary"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0].kwargs["mime"], "text/plain")
+        return calls[0].args[1]
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
