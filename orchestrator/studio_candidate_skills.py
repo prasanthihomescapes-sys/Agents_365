@@ -10,9 +10,10 @@ from core import fingerprint
 from studio_application_gate import verify_contract
 from studio_builder_handoff import bounded_git
 from studio_packet_verify import object_pairs, reject_constant
+from studio_delivery_skills import CHECKS as DELIVERY_CHECKS, SKILLS as DELIVERY_SKILLS, applies
 from studio_work_order import check
 
-SKILLS = {"ux": "ux.streamlit-control-labels@1", "data": "data.structured-artifact-validation@1"}
+SKILLS = {"ux": "ux.streamlit-control-labels@1", "data": "data.structured-artifact-validation@1", **DELIVERY_SKILLS}
 WIDGETS = {"button", "checkbox", "color_picker", "date_input", "download_button", "file_uploader",
            "form_submit_button", "link_button", "multiselect", "number_input", "radio", "selectbox",
            "select_slider", "slider", "text_area", "text_input", "time_input", "toggle"}
@@ -101,7 +102,7 @@ def candidate_quality(record, packet, *, langgraph):
     repo, order, pin = Path(record["candidate_path"]), record["work_order"], record["work_order_sha256"]
     scope = check(repo, packet, order, pin)
     if scope["candidate_sha256"] != record["receipt"]["candidate_sha256"]:
-        raise ValueError("Candidate changed before UX/Data skills.")
+        raise ValueError("Candidate changed before staged-patch skills.")
     read = {}
     size = 0
 
@@ -130,7 +131,11 @@ def candidate_quality(record, packet, *, langgraph):
                 if Path(path).suffix.lower() not in DATA_SUFFIXES:
                     continue
                 outcome = data_result(path, blob(row["after_blob"]))
-            elif path.endswith(".py"):
+            elif role in DELIVERY_CHECKS:
+                if not applies(role, path):
+                    continue
+                outcome = DELIVERY_CHECKS[role](path, blob(row["before_blob"]), blob(row["after_blob"]))
+            elif role == "ux" and path.endswith(".py"):
                 try:
                     outcome = ux_result(path, blob(row["before_blob"]), blob(row["after_blob"]))
                 except (SyntaxError, UnicodeError):
@@ -153,7 +158,7 @@ def candidate_quality(record, packet, *, langgraph):
     else:
         raise ValueError("Candidate quality routing mode is missing.")
     if len(results) != len(SKILLS) or check(repo, packet, order, pin) != scope:
-        raise ValueError("Candidate changed during UX/Data skills.")
-    return {"version": "studio-candidate-quality-v1", "candidate_sha256": scope["candidate_sha256"],
+        raise ValueError("Candidate changed during staged-patch skills.")
+    return {"version": "studio-candidate-quality-v2", "candidate_sha256": scope["candidate_sha256"],
             "builder_receipt_sha256": record["receipt_sha256"], "checks": results,
             "blocks_qa": any(r["status"] == "failed" for r in results), "release_authorized": False}

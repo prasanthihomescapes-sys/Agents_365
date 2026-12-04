@@ -11,6 +11,7 @@ from engineering_studio import run_studio
 from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_patch
 from studio_candidate_preview import prepare_record
 from studio_candidate_skills import APPLICATION, candidate_quality, data_result, ux_result
+from studio_delivery_skills import ci, infrastructure, network, security
 from studio_work_order import draft
 
 UI = "studio_app.py"
@@ -65,8 +66,11 @@ class StudioCandidateSkillTests(unittest.TestCase):
                 self.assertEqual(quality["candidate_sha256"], record["receipt"]["candidate_sha256"])
                 self.assertEqual(quality["builder_receipt_sha256"], record["receipt_sha256"])
                 self.assertEqual([x["skill"] for x in quality["checks"]],
-                                 ["ux.streamlit-control-labels@1", "data.structured-artifact-validation@1"])
-                self.assertEqual([x["status"] for x in quality["checks"]], ["passed" if ok else "failed"] * 2)
+                                 ["ux.streamlit-control-labels@1", "data.structured-artifact-validation@1",
+                                  "infrastructure.container-base-pins@1", "network.container-exposure-delta@1",
+                                  "security.redacted-credential-scan@1", "ci.syntax-and-dependency-lock@1"])
+                self.assertEqual([x["status"] for x in quality["checks"]],
+                                 ["passed" if ok else "failed"] * 2 + ["not_applicable"] * 2 + ["passed"] * 2)
                 self.assertEqual(quality["blocks_qa"], not ok)
                 self.assertFalse(quality["release_authorized"])
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
@@ -74,3 +78,27 @@ class StudioCandidateSkillTests(unittest.TestCase):
                 staged_file.write_text("changed after approval\n")
                 with self.assertRaises(ValueError):
                     candidate_quality(record, packet, langgraph=False)
+
+
+    def test_four_defensive_tools_observe_changed_artifacts_without_executing(self):
+        docker = "orchestrator/Dockerfile"
+        pinned = b"FROM local/python@sha256:" + b"a" * 64 + b" AS base\nFROM base\n"
+        self.assertEqual(infrastructure(docker, b"", pinned)["findings"], [])
+        unpinned = b"FROM\tpython:latest\n"
+        self.assertEqual(infrastructure(docker, b"", unpinned)["findings"][0]["code"], "new_unpinned_container_base")
+        self.assertFalse(infrastructure(docker, unpinned, unpinned + b"LABEL foo=bar\n")["findings"])
+        exposed = pinned + b"EXPOSE 8080\n"
+        self.assertEqual(network(docker, pinned, exposed)["findings"][0]["code"],
+                         "new_container_exposure_or_host_network")
+        self.assertFalse(network(docker, exposed, exposed + b"LABEL foo=bar\n")["findings"])
+
+        synthetic = b"gh" + b"p_" + b"z" * 40
+        detected = security("docs/example.txt", b"retained\n", b"retained\n" + synthetic)
+        self.assertEqual(detected["findings"][0]["code"], "new_credential_like_material_redacted")
+        self.assertNotIn(synthetic.decode(), json.dumps(detected))
+        self.assertEqual(security("docs/example.txt", synthetic, synthetic)["findings"], [])
+        self.assertFalse(ci(UI, b"", b"raise RuntimeError('must not execute')")["findings"])
+        self.assertTrue(ci(UI, b"", b"return 1")["findings"])
+        lock = "orchestrator/requirements-ci.lock"
+        self.assertFalse(ci(lock, b"", b"demo==1.0 --hash=sha256:" + b"a" * 64 + b"\n")["findings"])
+        self.assertTrue(ci(lock, b"", b"demo>=1.0\n")["findings"])

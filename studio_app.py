@@ -145,12 +145,15 @@ def render_candidate_preview(packet, handoff):
     show_candidate(view)
 
 
-def show_candidate(view):
+def show_candidate(view, *, reveal_patch=True):
     st.info("Read-only patch preview. Studio did not run candidate code, approve it, or release it.")
     st.text("Base commit: " + view["base_commit"])
     st.text("Changed paths: " + ", ".join(view["paths"]))
     st.caption("Verified candidate SHA-256: " + view["candidate_sha256"])
-    st.code(view["patch"], language="diff")
+    if reveal_patch:
+        st.code(view["patch"], language="diff")
+    else:
+        st.warning("Patch text is withheld because credential screening found a match or did not finish.")
 
 
 def render_replay(packet, handoff):
@@ -198,7 +201,12 @@ def render_replay(packet, handoff):
         else:
             st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
             st.subheader("Staged candidate")
-            show_candidate(view)
+            quality = result.get("quality")
+            screened = quality and quality["candidate_sha256"] == view["candidate_sha256"]
+            screened = screened and quality["builder_receipt_sha256"] == result["review_record"]["receipt_sha256"]
+            screened = screened and any(row["role"] == "security" and row["status"] == "passed"
+                                        for row in quality["checks"])
+            show_candidate(view, reveal_patch=bool(screened))
             if team := result.get("team"):
                 with st.expander("What the engineering agents ran"):
                     for step in team["steps"]:
@@ -217,7 +225,7 @@ def render_replay(packet, handoff):
 
 
 def render_candidate_quality(quality, record, view):
-    st.subheader("UX and Data checks")
+    st.subheader("Staged-patch checks")
     if (not quality or quality["candidate_sha256"] != view["candidate_sha256"]
             or quality["builder_receipt_sha256"] != record["receipt_sha256"]):
         st.warning("Candidate quality evidence unavailable. The QA handoff is blocked.")

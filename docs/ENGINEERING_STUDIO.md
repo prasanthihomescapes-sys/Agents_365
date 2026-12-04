@@ -110,3 +110,15 @@ workbench reports pass, fail, or not applicable per skill. Findings or
 missing evidence prevent the local QA handoff while leaving the patch
 available for correction. These are bounded static checks, not a complete
 accessibility or data-migration assessment.
+
+The same check path also runs four versioned delivery skills. **Infrastructure**
+flags newly introduced unpinned Docker or Containerfile base images.
+**Network** flags new container exposure or host-network declarations;
+it does not contact hosts. **Security** finds newly introduced high-confidence
+credential patterns without showing the matched values. **CI** compiles scoped
+Python without running it and checks pip-style `requirements*.lock` entries
+for exact pins and SHA-256 hashes. These checks report non-applicability when
+no supported file was changed. A result is scoped to staged Git blobs, not
+an approval of production infrastructure, dependencies, or network access.
+The staged workbench withholds patch text when credential screening finds a
+match or cannot finish, while still displaying redacted findings and paths.
