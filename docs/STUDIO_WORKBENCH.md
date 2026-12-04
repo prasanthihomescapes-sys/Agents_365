@@ -226,3 +226,26 @@ review. Studio rechecks the source at submission and binds the exact source
 review, candidate, feedback, and revision brief digests to the new packet.
 Missing, changed, or expired evidence prevents submission. The new packet
 never inherits the earlier work order, credentials, or execution approval.
+
+### Export evidence for a two-cycle review
+
+In the same local operator session, create the fresh revision review and stage
+its patch with a separately approved offline replay. **Download revision
+review evidence** appears beside that staged revision. It links both review
+packets, work orders and staging receipt fingerprints to the exact feedback
+and revision draft. It includes no filesystem paths, patch text, requirements,
+or feedback text. If either cycle cannot be matched, Studio withholds the
+export. The prior cycle is recorded when the revision is submitted; a new
+browser session cannot reconstruct that witness. Export before leaving.
+
+Keep the SHA-256 shown in Studio separately from the JSON. A second operator
+can verify the exported references without access to the original workspace:
+
+```sh
+python orchestrator/studio_revision_evidence.py agents365-revision-evidence.json \
+  --expected-digest '<separately retained digest>'
+```
+
+The verifier checks the package and cross-cycle links. It does not recheck
+the patches, authenticate a signer, evaluate candidate behavior, or grant
+any approval. A valid file is historical review evidence only.

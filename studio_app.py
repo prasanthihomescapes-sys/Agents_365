@@ -20,6 +20,7 @@ from studio_replay_workbench import execute_replay, verified_replay
 from studio_review_feedback import (
     MAX_NOTE, prepare_revision_intake, read_feedback_records, revision_draft, save_feedback,
 )
+from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -189,8 +190,24 @@ def render_replay(packet, handoff):
             st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
             st.subheader("Staged candidate")
             show_candidate(view)
+            render_revision_evidence(ready, result["review_record"], packet)
             render_review_feedback(ready, result["review_record"], packet)
     return True
+
+
+def render_revision_evidence(ready, record, packet):
+    if "revision_source" not in packet["request"]:
+        return
+    st.subheader("Revision review evidence")
+    try:
+        report, digest = build_report(st.session_state.get("studio_revision_parent"), ready, record, packet)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        st.warning("Revision evidence withheld. The source or revised staging evidence is missing or inconsistent.")
+        return
+    st.caption("For review only. No requirements, note text, patch contents, or execution approval are included.")
+    st.code(digest, language=None)
+    st.download_button("Download revision review evidence", json.dumps(report, indent=2),
+                       file_name="agents365-revision-evidence.json", mime="application/json", on_click="ignore")
 
 
 def render_review_feedback(ready, record, packet):
@@ -261,10 +278,11 @@ def render_review_feedback(ready, record, packet):
     if submit_revision:
         try:
             new_request = prepare_revision_intake(ready, record, packet, selected, revision, fields)
+            parent = witness(ready, record, packet)
         except (OSError, ValueError, RuntimeError, FeedbackStoreError):
             st.error("Revision not submitted. Review the fields and recheck the source candidate and feedback.")
             return
-        if submit_planning(new_request, version=REVISION_VERSION):
+        if submit_planning(new_request, version=REVISION_VERSION, revision_parent=parent):
             st.rerun()
         st.stop()
 
@@ -329,11 +347,12 @@ with st.form("engineering_brief"):
 
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 def clear_review():
-    for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job"):
+    for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job",
+                "studio_revision_parent"):
         st.session_state.pop(key, None)
 
 
-def submit_planning(request, *, sample=False, version=VERSION):
+def submit_planning(request, *, sample=False, version=VERSION, revision_parent=None):
     clear_review()
     st.session_state.studio_job = studio_job_id(request, sample=sample, version=version)
     try:
@@ -341,6 +360,8 @@ def submit_planning(request, *, sample=False, version=VERSION):
             st.session_state.studio_result = run_studio(
                 private_session_root(), request, sample=sample, version=version, langgraph=graph_mode)
             st.session_state.studio_run_engine = "LangGraph" if graph_mode else "Deterministic"
+            if revision_parent is not None:
+                st.session_state.studio_revision_parent = revision_parent
     except Exception:
         st.error("The workflow stopped before completing its evidence checks. No release was authorized.")
         return False
