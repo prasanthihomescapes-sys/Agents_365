@@ -100,3 +100,13 @@ These are bounded skills: Python structure is not a complete design review,
 and checking the PRD digest does not prove its acceptance criteria passed.
 Independent QA still needs its own approved run. Other teams' versioned
 execution skills are not enabled by this change.
+
+Immediately after staging, **UX** examines direct Streamlit widget calls for
+new empty or missing labels. **Data** checks modified JSON, JSONL and CSV
+artifacts for structural errors; the Studio application contract additionally
+gets its routing schema checked. Both skills read the candidate's exact
+staged blobs, use no external services and execute no candidate code. The
+workbench reports pass, fail, or not applicable per skill. Findings or
+missing evidence prevent the local QA handoff while leaving the patch
+available for correction. These are bounded static checks, not a complete
+accessibility or data-migration assessment.

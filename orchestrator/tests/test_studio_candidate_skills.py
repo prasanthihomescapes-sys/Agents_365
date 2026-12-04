@@ -1,0 +1,76 @@
+"""Use real staged Git blobs without executing any candidate source."""
+import difflib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from core import fingerprint
+from engineering_roles import normalize
+from engineering_studio import run_studio
+from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_patch
+from studio_candidate_preview import prepare_record
+from studio_candidate_skills import APPLICATION, candidate_quality, data_result, ux_result
+from studio_work_order import draft
+
+UI = "studio_app.py"
+DATA = "docs/events.json"
+BASE_UI = "import streamlit as st\nst.text_input('Contact name')\n"
+BASE_DATA = '{"event":"opened"}\n'
+
+
+class StudioCandidateSkillTests(unittest.TestCase):
+    def test_changed_streamlit_labels_and_data_shapes(self):
+        self.assertIsNone(ux_result("foo.py", b"", b"print('hello')"))
+        base = b'import streamlit as st\nst.button("")\n'
+        result = ux_result(UI, base, base + b'st.text_input("   ")\nst.checkbox("Confirmed")\n')
+        self.assertEqual(result["findings"], [{"code": "new_control_missing_label", "path": UI, "line": 3}])
+        self.assertEqual(ux_result(UI, b"", b'import streamlit as st\nst.button(label="Open")\n')["findings"], [])
+        self.assertTrue(data_result(APPLICATION, b'{"name":"not a contract"}')["findings"])
+        self.assertTrue(data_result("docs/events.json", b'{"id":1,"id":2}')["findings"])
+        self.assertTrue(data_result("docs/events.jsonl", b'{"id":1}\nnot-json')["findings"])
+        self.assertEqual(data_result("docs/events.csv", b"event,number\nopened,1\n")["findings"], [])
+        self.assertEqual(data_result("docs/events.csv", b"event,number\nopened\n")["findings"],
+                         [{"code": "csv_row_width_mismatch", "path": "docs/events.csv", "line": 2}])
+
+    def test_both_skills_read_only_exact_candidate_and_fail_before_qa(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "source"
+            (repo / "docs").mkdir(parents=True)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin",
+                        "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            for path, text in ((UI, BASE_UI), (DATA, BASE_DATA)):
+                (repo / path).write_text(text)
+            bounded_git(repo, "add", "--", UI, DATA)
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "approved local baseline")
+            packet = run_studio(root / "ledger", normalize("UX and Data proof", "Bug fix",
+                "Check the exact staged controls and event payload.", "Catch unlabeled controls and duplicate keys."))
+            for ok, ui, data in [(False, BASE_UI + "st.button('')\n", '{"event":"a","event":"b"}\n'),
+                                 (True, BASE_UI + "st.button('Submit')\n", '{"event":"submitted"}\n')]:
+                order = draft(repo, packet, fingerprint(packet), [UI, DATA], 1800 if ok else 1799)
+                pin = order["work_order_sha256"]
+                child = prepare_builder(repo, packet, order["work_order"], pin, [UI, DATA])
+                patch = ""
+                for path, before, after in ((UI, BASE_UI, ui), (DATA, BASE_DATA, data)):
+                    patch += f"diff --git a/{path} b/{path}\n"
+                    patch += "".join(difflib.unified_diff(before.splitlines(keepends=True),
+                        after.splitlines(keepends=True), fromfile=f"a/{path}", tofile=f"b/{path}"))
+                staged = stage_builder_patch(repo, root / "jobs", packet, order["work_order"], pin,
+                            child["contract"], child["contract_sha256"], patch.encode())
+                record = json.loads(prepare_record(packet, order, staged, pin, staged["receipt_sha256"]))
+                quality = candidate_quality(record, packet, langgraph=False)
+                self.assertEqual(quality["candidate_sha256"], record["receipt"]["candidate_sha256"])
+                self.assertEqual(quality["builder_receipt_sha256"], record["receipt_sha256"])
+                self.assertEqual([x["skill"] for x in quality["checks"]],
+                                 ["ux.streamlit-control-labels@1", "data.structured-artifact-validation@1"])
+                self.assertEqual([x["status"] for x in quality["checks"]], ["passed" if ok else "failed"] * 2)
+                self.assertEqual(quality["blocks_qa"], not ok)
+                self.assertFalse(quality["release_authorized"])
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+                staged_file = Path(staged["candidate_path"]) / UI
+                staged_file.write_text("changed after approval\n")
+                with self.assertRaises(ValueError):
+                    candidate_quality(record, packet, langgraph=False)

@@ -7,6 +7,7 @@ from pathlib import Path
 from core import fingerprint
 from studio_builder_dispatch import dispatch
 from studio_candidate_preview import prepare_record
+from studio_candidate_skills import candidate_quality
 from studio_model_replay import ReplayBuilder, Route, decode_patch
 from studio_model_replay_cli import make_plan, read_response, verified_contract
 from studio_packet_verify import is_digest, keys, object_pairs, reject_constant
@@ -63,5 +64,10 @@ def execute_replay(ready, packet, *, langgraph=False):
 
     staged, team = coordinate(ready, packet, stage, langgraph=langgraph)
     raw = prepare_record(packet, order, staged, order["work_order_sha256"], staged["receipt_sha256"])
-    return {"review_record": json.loads(raw), "approved_config_sha256": ready["approved_config_sha256"],
-            "reused": staged["reused_staged_candidate"], "team": team}
+    record = json.loads(raw)
+    try:
+        quality = candidate_quality(record, packet, langgraph=langgraph)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        quality = None
+    return {"review_record": record, "approved_config_sha256": ready["approved_config_sha256"],
+            "reused": staged["reused_staged_candidate"], "team": team, "quality": quality}

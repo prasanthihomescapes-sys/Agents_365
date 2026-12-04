@@ -207,9 +207,32 @@ def render_replay(packet, handoff):
                     for row in team["components"]:
                         st.text(row["path"] + ": " + row["analysis"].replace("_", " "))
                     st.caption("Independent QA still needs its own authorization and run.")
-            render_independent_qa(result["review_record"], packet)
+            if render_candidate_quality(result.get("quality"), result["review_record"], view):
+                render_independent_qa(result["review_record"], packet)
+            else:
+                st.session_state.pop("studio_qa_result", None)
             render_revision_evidence(ready, result["review_record"], packet)
             render_review_feedback(ready, result["review_record"], packet)
+    return True
+
+
+def render_candidate_quality(quality, record, view):
+    st.subheader("UX and Data checks")
+    if (not quality or quality["candidate_sha256"] != view["candidate_sha256"]
+            or quality["builder_receipt_sha256"] != record["receipt_sha256"]):
+        st.warning("Candidate quality evidence unavailable. The QA handoff is blocked.")
+        return False
+    for report in quality["checks"]:
+        st.text(f"{report['skill']}: {report['status'].replace('_', ' ')}")
+        for entry in report["files"]:
+            for finding in entry["findings"]:
+                location = finding["path"]
+                if "line" in finding:
+                    location += f":{finding['line']}"
+                st.text(location + ": " + finding["code"].replace("_", " "))
+    if quality["blocks_qa"]:
+        st.warning("Fix the flagged changes before sending this candidate to QA.")
+        return False
     return True
 
 
