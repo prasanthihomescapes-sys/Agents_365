@@ -35,3 +35,40 @@ and stages only in the disposable checkout.
 The included tests exercise both formats through real local Git with network
 access blocked. Live transport, provider enforcement and external context
 sharing remain disabled.
+
+## Use the local command
+
+First prepare and separately approve a real Studio work order and child
+contract as described in the [builder handoff](STUDIO_BUILDER_HANDOFF.md).
+From the checkout with the replay tool installed, prepare the wire request:
+
+```sh
+python orchestrator/studio_model_replay_cli.py prepare packet.json order.json child.json \
+  --repo /path/to/clean-source --approved-order-digest '<reviewed order digest>' \
+  --approved-contract-digest '<reviewed child digest>' \
+  --format openai_direct --model synthetic-test --max-completion-tokens 256 > plan.json
+```
+
+For `openrouter`, additionally set the exact `--provider-slug` and
+`--provider-label` expected in the replay. The test model names are labels,
+not promises of live availability. `prepare` prints the exact request, but
+sends nothing. Review the plan and retain its digest separately. Save a
+locally prepared response in the selected chat completion format with one
+`stop` choice, an assistant message whose content is a JSON string containing
+`unified_diff`, and the matching model (plus provider label for OpenRouter).
+Review the response separately and retain the SHA-256 of its exact file bytes.
+
+```sh
+python orchestrator/studio_model_replay_cli.py run packet.json order.json child.json \
+  --repo /path/to/clean-source --approved-order-digest '<reviewed order digest>' \
+  --approved-contract-digest '<reviewed child digest>' \
+  --plan plan.json --approved-plan-digest '<reviewed plan digest>' \
+  --response response.json --response-sha256 '<reviewed response SHA-256>' \
+  --jobs-root /path/to/private-local-dispatch
+```
+
+The command uses the original staging gate and dispatch journal. Re-run
+with the same inputs and private directory to confirm that no work is
+repeated. Changed or missing evidence produces a blocked result, never an
+automatic retry, route switch, or promotion. Review the staged candidate
+independently before any further action. Live inference is not enabled.
