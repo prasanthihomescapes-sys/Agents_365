@@ -16,6 +16,8 @@ from studio_acceptance import read_acceptance
 from core import fingerprint
 from studio_build_brief import build_brief
 from studio_builder_handoff import bounded_git, prepare_builder, stage_builder_patch
+from studio_model_replay import Route
+from studio_model_replay_cli import make_plan
 from studio_run_status import review_snapshot
 from studio_workbench import meeting_demo
 from studio_work_order import draft
@@ -31,7 +33,9 @@ class StudioWorkbenchTests(unittest.TestCase):
                                           "AGENTS365_ACCEPTANCE_RECORD": "", "AGENTS365_ACCEPTANCE_SHA256": "",
                                           "AGENTS365_STUDIO_REPOSITORY": "", "AGENTS365_STUDIO_ALLOWED_PATHS": "",
                                           "AGENTS365_STUDIO_CANDIDATE_RECORD": "",
-                                          "AGENTS365_STUDIO_CANDIDATE_SHA256": ""})
+                                          "AGENTS365_STUDIO_CANDIDATE_SHA256": "",
+                                          "AGENTS365_STUDIO_APPROVED_REPLAY": "",
+                                          "AGENTS365_STUDIO_APPROVED_REPLAY_SHA256": ""})
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -431,6 +435,86 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app.button(key="studio_refresh_status").click().run()
                 self.assertFalse(shows_patch())
                 self.assertTrue(any("Candidate unavailable" in msg.value for msg in app.warning))
+
+    def test_approved_replay_click_stages_once_and_shows_patch_inside_studio(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "source"
+            repo.mkdir()
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "base")
+            app = self.submit_repo_review()
+            packet = app.session_state["studio_result"]
+            name = "orchestrator/replay_workbench_probe.py"
+            order = draft(repo, packet, fingerprint(packet), [name], 1800)
+            child = prepare_builder(repo, packet, order["work_order"], order["work_order_sha256"], [name])
+            route = Route("openai_direct", "synthetic-test", 256)
+            plan = make_plan(route, child["contract"], child["contract_sha256"])
+            diff = (f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n"
+                    f"+++ b/{name}\n@@ -0,0 +1 @@\n+OFFLINE_WORKBENCH = True\n")
+            raw_response = json.dumps({"model": route.model, "choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": json.dumps({"unified_diff": diff})}}]}).encode()
+            response = root / "response.json"
+            response.write_bytes(raw_response)
+            config = root / "approved.json"
+            raw = json.dumps({"version": "studio-approved-replay-v1", "source_checkout": str(repo),
+                              "jobs_root": str(root / "jobs"), "order": order, "child": child,
+                              "plan": {"plan": plan, "plan_sha256": fingerprint(plan)},
+                              "response_file": str(response), "response_sha256": sha256(raw_response).hexdigest()
+                             }).encode()
+            config.write_bytes(raw)
+            settings = {"AGENTS365_STUDIO_APPROVED_REPLAY": str(config),
+                        "AGENTS365_STUDIO_APPROVED_REPLAY_SHA256": sha256(raw).hexdigest()}
+            def patch_visible():
+                return any("+OFFLINE_WORKBENCH = True" in x.value for x in app.code)
+            original_get_option = st.get_option
+
+            def public_option(name):
+                return "0.0.0.0" if name == "server.address" else original_get_option(name)
+
+            with patch.dict(os.environ, settings), patch("streamlit.get_option", side_effect=public_option):
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse((root / "jobs").exists())
+                self.assertTrue(any("bind to localhost" in msg.value for msg in app.warning))
+                self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+
+            def local_option(name):
+                return "127.0.0.1" if name == "server.address" else original_get_option(name)
+
+            with patch.dict(os.environ, settings), patch("streamlit.get_option", side_effect=local_option):
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse((root / "jobs").exists())
+                self.assertFalse(patch_visible())
+                app.button(key="studio_run_approved_replay").click().run()
+                self.assertFalse(app.exception)
+                self.assertTrue(patch_visible())
+                self.assertTrue(any("staged for review" in msg.value for msg in app.success))
+                first = app.session_state["studio_offline_replay_result"]
+                self.assertFalse(first["review_record"]["receipt"]["release_authorized"])
+
+                with patch("studio_replay_workbench.execute_replay", side_effect=AssertionError("not a click")) as call:
+                    app.button(key="studio_refresh_status").click().run()
+                call.assert_not_called()
+                self.assertTrue(patch_visible())
+                app.button(key="studio_run_approved_replay").click().run()
+                self.assertTrue(any("Reused the same staged candidate" in msg.value for msg in app.success))
+                self.assertEqual(first["review_record"], app.session_state["studio_offline_replay_result"]["review_record"])
+
+                response.write_bytes(raw_response + b" ")
+                app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(patch_visible())
+                self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+                response.write_bytes(raw_response)
+                with patch("studio_builder_handoff.time.time", return_value=order["work_order"]["expires_at"]):
+                    app.button(key="studio_refresh_status").click().run()
+                self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+                app.text_input[0].set_value("Another brief")
+                app.button[0].click().run()
+                self.assertFalse(patch_visible())
+                self.assertFalse(any("Run approved offline replay" == b.label for b in app.button))
+            self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
 
     def test_unverified_meeting_cannot_export_previous_draft(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()

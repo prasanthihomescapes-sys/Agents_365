@@ -160,3 +160,29 @@ record, dirty checkout, different brief, or expired order suppresses the
 preview. Refresh before reviewing; the preview is a point-in-time result.
 Studio does not run the candidate, write to source, grant approval or release
 anything from this screen.
+
+## Run an approved offline replay inside Studio
+
+This is a **localhost-only, single-operator** workflow. An operator can set
+up one approved job, open its engineering review, then click **Run approved
+offline replay** and inspect the staged patch on the same screen. No second
+command is needed to prepare or display the candidate review. This does
+not enable live models, browser-supplied authorization, or candidate execution.
+
+Before opening the workbench, retain the independently reviewed artifacts
+from the [offline replay preparation](STUDIO_MODEL_REPLAY.md#use-the-local-command)
+and verify the exact local response. Create a private JSON configuration:
+`version` is `studio-approved-replay-v1`; `source_checkout`, `jobs_root` and
+`response_file` are absolute local paths; `order`, `child` and `plan` are the
+complete, reviewed JSON envelopes from the corresponding preparation commands;
+`response_sha256` is the approved response file's exact SHA-256. Keep the
+private jobs directory stable for replay protection. Set
+`AGENTS365_STUDIO_APPROVED_REPLAY` to the configuration's absolute path and
+`AGENTS365_STUDIO_APPROVED_REPLAY_SHA256` to the independently reviewed file
+digest. Do not enable this setting on a shared or publicly reachable server.
+
+Studio revalidates the exact brief, approval expiry, current clean source and
+response bytes. Merely opening or refreshing the screen never stages a patch.
+An explicit repeated click reuses the same staged candidate. Mismatch, drift
+or expiry hides the action and stale preview. The browser does not publish or
+deploy anything, grant approval, or run the staged code.

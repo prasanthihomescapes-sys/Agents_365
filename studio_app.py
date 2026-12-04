@@ -13,8 +13,9 @@ from engineering_roles import CATALOG, DATA_TYPE, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
 from studio_build_brief import build_brief
-from studio_candidate_preview import preview as candidate_preview
+from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
+from studio_replay_workbench import execute_replay, verified_replay
 from studio_run_status import review_snapshot
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
@@ -134,11 +135,57 @@ def render_candidate_preview(packet, handoff):
     if not view:
         st.warning("Candidate unavailable for this review. Check its evidence, checkout, and work-order expiry.")
         return
+    show_candidate(view)
+
+
+def show_candidate(view):
     st.info("Read-only patch preview. Studio did not run candidate code, approve it, or release it.")
     st.text("Base commit: " + view["base_commit"])
     st.text("Changed paths: " + ", ".join(view["paths"]))
     st.caption("Verified candidate SHA-256: " + view["candidate_sha256"])
     st.code(view["patch"], language="diff")
+
+
+def render_replay(packet, handoff):
+    path = os.environ.get("AGENTS365_STUDIO_APPROVED_REPLAY")
+    digest = os.environ.get("AGENTS365_STUDIO_APPROVED_REPLAY_SHA256")
+    saved_key = "studio_offline_replay_result"
+    if not path and not digest:
+        st.session_state.pop(saved_key, None)
+        return False
+    st.subheader("Build candidate")
+    if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
+        st.session_state.pop(saved_key, None)
+        st.warning("Offline replay requires Studio to bind to localhost.")
+        return True
+    try:
+        ready = verified_replay(path, digest, packet, handoff) if path and digest else None
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        ready = None
+    if not ready:
+        st.session_state.pop(saved_key, None)
+        st.warning("No matching approved offline replay. Nothing was staged from this view.")
+        return True
+
+    st.caption("Offline replay only. This stages an approved patch locally; it does not call a model or run the patch.")
+    if st.button("Run approved offline replay", key="studio_run_approved_replay"):
+        st.session_state.pop(saved_key, None)
+        try:
+            st.session_state[saved_key] = execute_replay(ready, packet)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            st.error("The replay could not be confirmed. Check its local evidence before trying again.")
+    result = st.session_state.get(saved_key)
+    if result and result["approved_config_sha256"] == ready["approved_config_sha256"]:
+        try:
+            view = inspect_record(result["review_record"], packet)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            st.session_state.pop(saved_key, None)
+            st.warning("The staged candidate changed or expired. Preview withheld.")
+        else:
+            st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
+            st.subheader("Staged candidate")
+            show_candidate(view)
+    return True
 
 
 def render_repository_order(packet, handoff):
@@ -201,6 +248,7 @@ with st.form("engineering_brief"):
 
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 if submitted or fixture:
+    st.session_state.pop("studio_offline_replay_result", None)
     st.session_state.pop("studio_repository_order", None)
     st.session_state.pop("studio_result", None)
     st.session_state.pop("studio_job", None)
@@ -284,8 +332,10 @@ if handoff:
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
                            file_name="agents365-decision-summary.txt", mime="text/plain")
         render_repository_order(packet, handoff)
-        render_candidate_preview(packet, handoff)
+        if not render_replay(packet, handoff):
+            render_candidate_preview(packet, handoff)
 else:
+    st.session_state.pop("studio_offline_replay_result", None)
     st.session_state.pop("studio_repository_order", None)
     with st.expander("Engineering team"):
         for label in CATALOG.values():
