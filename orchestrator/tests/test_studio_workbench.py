@@ -272,15 +272,20 @@ class StudioWorkbenchTests(unittest.TestCase):
 
     def test_maya_workbench_issues_bound_request_and_stages_only_approved_response(self):
         from studio_maya_bridge import make_response
+        from studio_work_order_ui import repository_order
 
         with TemporaryDirectory() as directory:
-            repo = Path(directory)
+            repo = Path(directory) / "source"
+            repo.mkdir()
+            outbox = Path(directory) / "outbox"
+            outbox.mkdir(mode=0o700)
             bounded_git(repo, "init", "--quiet")
             bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
             bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "commit", "--allow-empty", "-qm", "pinned base")
             p = "orchestrator/maya_ui.py"
             settings = {"AGENTS365_STUDIO_REPOSITORY": str(repo), "AGENTS365_STUDIO_ALLOWED_PATHS": p,
+                        "AGENTS365_STUDIO_MAYA_OUTBOX": str(outbox),
                         "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
             option = st.get_option
             address = ["0.0.0.0"]
@@ -289,6 +294,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 app = self.submit_repo_review()
                 app.button(key="studio_order_draft").click().run()
                 self.assertFalse(any(x.value == "Maya coding handoff" for x in app.subheader))
+                self.assertFalse(any(b.label == "Resume saved Maya request" for b in app.button))
                 address[0] = "127.0.0.1"
                 app.button(key="studio_refresh_status").click().run()
                 next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
@@ -298,6 +304,41 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertNotIn(str(repo), json.dumps(request))
                 diff = f"diff --git a/{p} b/{p}\nnew file mode 100644\n--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+LOCAL_MAYA_TEST = True\n"
                 response = make_response(request, diff)
+                [stored] = list(outbox.iterdir())
+                self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(stored.read_text())["request"], request)
+
+                app = self.submit_repo_review()
+                self.assertFalse(any(w.label == "Maya response JSON" for w in app.text_area))
+                original = stored.read_bytes()
+                altered = json.loads(original)
+                altered["request"]["recipient"] = "different"
+                stored.write_text(json.dumps(altered))
+                app.button(key="studio_resume_maya").click().run()
+                self.assertTrue(any("No verified Maya request" in x.value for x in app.warning))
+                self.assertFalse(any(w.label == "Maya response JSON" for w in app.text_area))
+
+                stored.write_bytes(original)
+                outbox.chmod(0o755)
+                app.button(key="studio_resume_maya").click().run()
+                self.assertTrue(any("No verified Maya request" in x.value for x in app.warning))
+                outbox.chmod(0o700)
+                expires = request["context"]["authority"]["expires_at"]
+                with patch("studio_maya_inbox.repository_order",
+                           side_effect=lambda *a, **kw: repository_order(*a, **kw, now=expires)):
+                    app.button(key="studio_resume_maya").click().run()
+                    self.assertTrue(any("No verified Maya request" in x.value for x in app.warning))
+                moved = stored.with_suffix(".backup")
+                stored.rename(moved)
+                stored.symlink_to(moved)
+                app.button(key="studio_resume_maya").click().run()
+                self.assertTrue(any("No verified Maya request" in x.value for x in app.warning))
+                stored.unlink()
+                moved.rename(stored)
+                app.button(key="studio_resume_maya").click().run()
+                self.assertEqual(app.session_state["studio_maya_build"]["request"], request)
+                self.assertTrue(any("Saved Maya request resumed" in x.value for x in app.success))
+
                 def submit(pin):
                     next(w for w in app.text_area if w.label == "Maya response JSON").set_value(json.dumps(response))
                     next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").set_value(pin)

@@ -218,3 +218,13 @@ Paste the returned JSON and separately reviewed SHA-256 into the form, then clic
 previews the candidate, and keeps Independent QA and release approval separate. No shell
 command or automatic upload to Maya is required in this workbench flow. An already configured
 offline replay takes precedence; disable it to use the Maya handoff.
+
+For restart recovery, set `AGENTS365_STUDIO_MAYA_OUTBOX` to an absolute, owner-owned
+directory with permissions `0700` outside the source checkout, under a trusted local
+parent. Use one directory per local operator. The optional outbox atomically stores
+the order and approved request only, not a returned patch, QA result or credentials.
+To continue in a new session, recreate the exact review packet from the same brief
+and select **Resume saved Maya request**. Studio rejects changed or expired evidence;
+it never refreshes the approval on its own. The response still requires a separately
+reviewed digest. Files are not sent anywhere. Old request files are not automatically
+deleted; remove them from your private outbox when no longer needed.

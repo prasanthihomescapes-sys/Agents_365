@@ -17,6 +17,7 @@ from core import fingerprint
 from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
+from studio_maya_inbox import SETTING as MAYA_OUTBOX, load_outbox, save_outbox
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
@@ -414,6 +415,12 @@ def render_review_feedback(ready, record, packet):
         st.stop()
 
 
+def local_maya_outbox():
+    if st.get_option("server.address") in ("127.0.0.1", "::1", "localhost"):
+        return os.environ.get(MAYA_OUTBOX)
+    return None
+
+
 def render_repository_order(packet, handoff):
     st.subheader("Repository work order")
     try:
@@ -436,6 +443,21 @@ def render_repository_order(packet, handoff):
             st.error("Could not draft an order. Check the configured repository, clean checkout, and review evidence.")
         else:
             st.session_state["studio_repository_order"] = (scope, order)
+    if (outbox := local_maya_outbox()) and st.button("Resume saved Maya request", key="studio_resume_maya"):
+        try:
+            record = load_outbox(outbox, packet, handoff, scope)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            st.warning("No verified Maya request could be resumed. Check the exact review, checkout, and expiry.")
+        else:
+            order = record["order"]
+            request = record["request"]
+            st.session_state["studio_repository_order"] = (scope, order)
+            st.session_state.pop("studio_qa_result", None)
+            st.session_state["studio_maya_build"] = {
+                "order_pin": order["work_order_sha256"], "child_pin": request["contract_sha256"],
+                "request": request,
+            }
+            st.success("Saved Maya request resumed. The response still needs separate approval.")
     received = st.session_state.get("studio_repository_order")
     if not received:
         return
@@ -461,7 +483,7 @@ def render_repository_order(packet, handoff):
     return scope, order
 
 
-def render_maya_handoff(packet, repository):
+def render_maya_handoff(packet, repository, handoff):
     """Use the same approved local request/response protocol as the CLI."""
     state_key = "studio_maya_build"
     if not repository or st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
@@ -491,9 +513,12 @@ def render_maya_handoff(packet, repository):
         st.code(child_pin, language=None)
     if st.button("Approve scope and create Maya request", key="studio_make_maya_" + order_pin, disabled=bool(saved)):
         try:
-            request = make_request(Path(repo), packet, order, child, order_pin, child_pin)
+            if outbox := local_maya_outbox():
+                request = save_outbox(outbox, packet, handoff, (repo, paths), order)["request"]
+            else:
+                request = make_request(Path(repo), packet, order, child, order_pin, child_pin)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
-            st.warning("The scope or approval changed. No Maya request created.")
+            st.warning("Maya request not created. Check the current scope and private outbox settings.")
             return True
         st.session_state[state_key] = saved = {"order_pin": order_pin, "child_pin": child_pin,
                                                "request": request}
@@ -671,7 +696,7 @@ if handoff:
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
                            file_name="agents365-decision-summary.txt", mime="text/plain")
         repository = render_repository_order(packet, handoff)
-        if not render_replay(packet, handoff) and not render_maya_handoff(packet, repository):
+        if not render_replay(packet, handoff) and not render_maya_handoff(packet, repository, handoff):
             render_candidate_preview(packet, handoff)
 else:
     st.session_state.pop("studio_offline_replay_result", None)
