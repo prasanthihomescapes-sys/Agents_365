@@ -397,7 +397,10 @@ WORKER_CANDIDATE = "9a1e58ba67e687b250d55af78581eb60545b238c9dec7bdcf892a1dfefc2
 
 def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     """Re-author, screen and independently test the worker's original real repo edit."""
-    from studio_maya_inbox import read_queued_response
+    from studio_maya_inbox import (
+        QUEUE_DIRECTORY, QueueBlocked, list_work_queue, queue_review_name, read_queued_response,
+        read_resume, save_queue_review, save_resume,
+    )
     from studio_maya_local_worker import run_literal_worker
     from studio_work_order_ui import repository_order
 
@@ -420,6 +423,33 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     request = make_request(pinned, packet, order, child, order_pin, child_pin)
     outbox = root / "worker-ticket-outbox"
     outbox.mkdir(mode=0o700)
+    scope = (str(pinned), (APP,))
+    first_pin = fingerprint(request)
+    need(save_resume(outbox, packet, handoff, scope, order)["request"] == request,
+         "Queue changed the first worker request.")
+    followup = normalize("Check the human review label", "Maintenance",
+        "After the build label is verified, check that staging and release review remain distinct in Studio.",
+        "Review the wording used for staged candidates and separately authorized release.",
+        "Approved file studio_app.py only; no provider call or release.")
+    next_packet = run_studio(plan_root, followup, langgraph=True)
+    next_brief = build_brief(next_packet, review_snapshot(plan_root, next_packet["job_id"]))
+    next_order = repository_order(next_packet, next_brief, scope)
+    next_request = save_resume(outbox, next_packet, next_brief, scope, next_order,
+                               depends_on=first_pin)["request"]
+    next_pin = fingerprint(next_request)
+
+    def assert_blocked():
+        # Read from disk without any active session; manual digest must not bypass the gate.
+        entries, invalid = list_work_queue(outbox, scope)
+        need(not invalid and {e["request_sha256"]: e["status"] for e in entries}[next_pin] == "blocked",
+             "Dependent ticket did not remain blocked in a fresh queue read.")
+        try:
+            read_resume(outbox, scope, next_pin)
+        except QueueBlocked:
+            return
+        raise RuntimeError("Dependent ticket was resumed without verified QA.")
+
+    assert_blocked()
     edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate",
             "replacement": "Build review candidate"}
     args = (outbox, pinned, packet, order, child, order_pin, child_pin, request, edit)
@@ -456,6 +486,9 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     report = {"status": "qa_not_run", "base_commit": WORKER_BASE, "candidate_sha256": WORKER_CANDIDATE,
               "patch_sha256": WORKER_PATCH, "authoring": authored, "observed_roles": observed,
               "staging_pin_simulated_in_disposable_fixture": True, "release_authorized": False}
+    assert_blocked()  # A real, screened staged patch is still not verified QA.
+    report["dependent_queue"] = {"status": "blocked_without_qa", "prerequisite": first_pin,
+                                 "dependent": next_pin, "release_authorized": False}
     if candidate_only:
         return report
     cap = prepare(Path(record["candidate_path"]), packet, record["work_order"], order_pin, image_id, "studio-unit")
@@ -469,6 +502,26 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     need(qa["test_suite_passed"] is True and qa["candidate_sha256"] == WORKER_CANDIDATE
          and set(ROLES) == observed.keys() and release["status"] == "ready_for_human_review"
          and release["release_authorized"] is False, "Worker case failed the independent QA or release boundary.")
+    qa_args = (outbox, scope, request, record, packet, staged, capsule, pin)
+    wrong = {**qa, "snapshot_sha256": "0" * 64}
+    try:
+        save_queue_review(*qa_args, wrong, run_id)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Queue trusted a QA result for the wrong snapshot.")
+    assert_blocked()
+    need(save_queue_review(*qa_args, qa, run_id), "Verified prerequisite evidence was not saved.")
+    receipt = outbox / QUEUE_DIRECTORY / queue_review_name(first_pin)
+    exact_proof = receipt.read_bytes()
+    receipt.write_text("{}")
+    assert_blocked()
+    receipt.write_bytes(exact_proof)
+    need(read_resume(outbox, scope, next_pin)["record"]["request"] == next_request,
+         "Verified prerequisite did not unlock the exact next request.")
+    need(not git(pinned, "status", "--porcelain") and not (outbox / ("worker-" + next_pin + ".json")).exists(),
+         "Unlock changed the source or started the next worker.")
+    report["dependent_queue"].update(status="unblocked_after_verified_qa", proof_sha256=sha256(exact_proof).hexdigest())
     return {**report, "status": release["status"], "isolated_qa": qa, "release_review": release}
 
 
@@ -586,6 +639,7 @@ def main():
     if expiry.get("isolated_qa"):
         print("Maya expiry QA snapshot:", expiry["isolated_qa"]["snapshot_sha256"])
     worker = result["offline_worker_ticket"]
+    print("Studio dependency queue proof:", worker["dependent_queue"]["status"])
     print(f"Offline worker ticket proof: {len(worker['observed_roles'])}/15 observed ({worker['status']})",
           worker["candidate_sha256"], worker["patch_sha256"])
     if worker.get("isolated_qa"):

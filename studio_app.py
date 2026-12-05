@@ -18,7 +18,8 @@ from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
 from studio_maya_inbox import (
-    SETTING as MAYA_OUTBOX, list_work_queue, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
+    SETTING as MAYA_OUTBOX, QueueBlocked, check_queue_request, list_work_queue, load_outbox,
+    publish_pickup, read_queued_response, read_resume, save_outbox, save_queue_review,
     save_resume, verify_resume,
 )
 from studio_maya_local_worker import recover_literal_worker, run_literal_worker
@@ -266,7 +267,7 @@ def render_candidate_quality(quality, record, view):
     return True
 
 
-def render_independent_qa(record, packet, replay):
+def render_independent_qa(record, packet, replay, *, queue_context=None):
     st.subheader("Independent QA")
     key = "studio_qa_result"
     path = os.environ.get("AGENTS365_STUDIO_QA_CAPSULE")
@@ -320,6 +321,16 @@ def render_independent_qa(record, packet, replay):
         st.text(f"{step['skill']}: {step['outcome'].replace('_', ' ')}")
     if handoff["status"] == "ready_for_human_review":
         st.success("Candidate ready for human release review. No release is authorized.")
+        if queue_context:
+            outbox, scope, request = queue_context
+            try:
+                saved_review = save_queue_review(outbox, scope, request, record, packet, replay,
+                                                 capsule, digest, result, run_id)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+                st.warning("Verified QA could not be recorded in the queue. Dependent tickets remain blocked.")
+            else:
+                if saved_review:
+                    st.caption("Verified QA recorded for dependent tickets. No ticket was started.")
     else:
         st.warning("Candidate not ready for human release review.")
     st.caption("This result does not approve release.")
@@ -575,18 +586,25 @@ def render_maya_handoff(packet, repository, handoff):
         key="studio_save_resume_" + order_pin,
         help="Save this brief in the private outbox for manual resume. This does not start a worker.",
     ))
+    prerequisite = st.text_input(
+        "Prerequisite request SHA-256 (optional)", max_chars=64, key="studio_dep_" + order_pin,
+        help="Use an already saved ticket from the same checkout and file scope.",
+    ).strip() if direct else ""
     if st.button("Approve scope and create Maya request", key="studio_make_maya_" + order_pin, disabled=bool(saved)):
         try:
             if outbox:
-                persist = save_resume if direct else save_outbox
-                request = persist(outbox, packet, handoff, (repo, paths), order)["request"]
+                if direct:
+                    request = save_resume(outbox, packet, handoff, (repo, paths), order,
+                                          depends_on=prerequisite or None)["request"]
+                else:
+                    request = save_outbox(outbox, packet, handoff, (repo, paths), order)["request"]
             else:
                 request = make_request(Path(repo), packet, order, child, order_pin, child_pin)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             st.warning("Maya request not created. Check the current scope and private outbox settings.")
             return True
         st.session_state[state_key] = saved = {"order_pin": order_pin, "child_pin": child_pin,
-                                               "request": request}
+                                               "request": request, "dependency_bound": bool(prerequisite)}
     if not saved:
         return True
     if saved["child_pin"] != child_pin:
@@ -595,7 +613,18 @@ def render_maya_handoff(packet, repository, handoff):
         st.warning("Builder scope changed. Create a fresh Maya request.")
         return True
     request = saved["request"]
-    st.code(fingerprint(request), language=None)
+    request_pin = fingerprint(request)
+    st.code(request_pin, language=None)
+    if outbox:
+        try:
+            check_queue_request(outbox, (repo, paths), request_pin,
+                                required=saved.get("dependency_bound", False))
+        except QueueBlocked as exc:
+            st.warning(str(exc))
+            return True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            st.warning("Queue evidence could not be verified. A worker cannot start.")
+            return True
     deadline = datetime.fromtimestamp(request["context"]["authority"]["expires_at"], tz=timezone.utc)
     st.caption(f"Approved request expires {deadline:%Y-%m-%d %H:%M:%S} UTC")
     st.download_button("Download Maya request", json.dumps(request, indent=2),
@@ -654,7 +683,8 @@ def render_maya_handoff(packet, repository, handoff):
     st.subheader("Staged Maya candidate")
     show_candidate(view, reveal_patch=bool(screened))
     if render_candidate_quality(quality, record, view):
-        render_independent_qa(record, packet, result)
+        render_independent_qa(record, packet, result,
+                              queue_context=(outbox, (repo, paths), request) if outbox else None)
     else:
         st.session_state.pop("studio_qa_result", None)
     render_revision_evidence(ready, record, packet)
@@ -720,6 +750,8 @@ if outbox := local_maya_outbox():
                         available[pin] = entry
                     else:
                         st.caption(f"{pin[:12]}: {entry['status'].replace('_', ' ')}")
+                        if entry.get("reason"):
+                            st.caption(entry["reason"])
                 if invalid:
                     st.warning(f"{invalid} saved queue record(s) could not be verified.")
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
@@ -746,11 +778,15 @@ if outbox := local_maya_outbox():
             resumed_snapshot = review_snapshot(private_session_root(), resumed_packet["job_id"])
             resumed_handoff = build_brief(resumed_packet, resumed_snapshot)
             record = verify_resume(ticket, resumed_packet, resumed_handoff, scope, resume_pin)
+        except QueueBlocked as exc:
+            clear_review()
+            st.warning(str(exc))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
             clear_review()
             st.warning("No verified Maya request could be resumed. Check the saved digest, checkout, and expiry.")
         else:
             restore_maya_state(scope, record)
+            st.session_state["studio_maya_build"]["dependency_bound"] = bool(ticket.get("depends_on"))
             st.success("Saved Maya request resumed. The response still needs separate approval.")
 
 

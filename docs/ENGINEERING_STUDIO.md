@@ -288,3 +288,19 @@ draft**. Studio retrieves the existing draft evidence without running the worker
 restoring staging approval. A repeat of the exact edit reuses the same saved draft; a
 different edit requires a fresh work order. The original expiry and source checks still
 apply. The private draft record contains patch bytes; remove old records when no longer needed.
+
+### Queue a prerequisite
+
+When saving a ticket to the private local queue, optionally enter an already saved
+prerequisite's full request SHA-256. Both tickets must be from the same checkout
+and allowed paths. A staged patch, a closed ticket, or a pasted QA result is not
+completion. Studio records a private receipt only after the exact candidate passes
+independent QA and reaches human release review. The receipt binds the saved ticket,
+candidate, Builder receipt, test capsule, snapshot, and output digest.
+
+A fresh session shows why a dependent ticket is blocked if a required receipt is
+missing, unreadable, or mismatched. Entering its digest manually does not bypass the
+check. When the prerequisite is verified, the next ticket can be resumed explicitly.
+This does not start a worker, change the source, extend the work order, or authorize
+staging or release. Use an owner-controlled outbox; these receipts are trusted local
+controller state, not signatures or portable approvals.

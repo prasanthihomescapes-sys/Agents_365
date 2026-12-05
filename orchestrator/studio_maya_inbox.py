@@ -24,6 +24,8 @@ VERSION = "studio-maya-outbox-v1"
 RESUME_VERSION = "studio-maya-resume-v1"
 QUEUE_DIRECTORY = "studio-work-queue"
 QUEUE_LIMIT = 100
+DEPENDENCY_VERSION = "studio-maya-resume-v2"
+REVIEW_VERSION = "studio-queue-review-v1"
 
 
 def check_private_directory(fd):
@@ -156,21 +158,38 @@ def resume_name(pin):
     return "resume-" + pin + ".json"
 
 
-def save_resume(root, packet, handoff, scope, order):
+def save_resume(root, packet, handoff, scope, order, *, depends_on=None):
     """Explicit opt-in: atomically save an exact request and its non-sensitive brief."""
     brief = plain_brief(packet["request"])
     record = exact_record(packet, handoff, scope, order)
     ticket = {"version": RESUME_VERSION, "scope_sha256": fingerprint(scope),
               "brief": brief, "record": record}
+    pin = fingerprint(record["request"])
+    if depends_on is not None:
+        if depends_on == pin:
+            raise ValueError("A ticket cannot depend on itself.")
+        predecessor = queue_ticket(root, scope[0], depends_on)
+        check_resume(predecessor, depends_on)
+        if (predecessor["scope_sha256"] != ticket["scope_sha256"]
+                or checkout_pin(predecessor) != checkout_pin(ticket)):
+            raise ValueError("The prerequisite must use the same checkout and file scope.")
+        ticket.update(version=DEPENDENCY_VERSION, depends_on=depends_on)
     sealed = {"ticket": ticket, "ticket_sha256": fingerprint(ticket)}
-    store_immutable(root, scope[0], resume_name(fingerprint(record["request"])), sealed, queue=True)
+    store_immutable(root, scope[0], resume_name(pin), sealed, queue=True)
     return record
 
 
 def check_resume(ticket, pin):
-    if (not isinstance(ticket, dict)
-            or set(ticket) != {"version", "scope_sha256", "brief", "record"}
-            or ticket["version"] != RESUME_VERSION or not is_digest(ticket["scope_sha256"])
+    fields = {"version", "scope_sha256", "brief", "record"}
+    if not isinstance(ticket, dict):
+        raise ValueError("Invalid saved queue ticket.")
+    version = ticket.get("version")
+    if version == DEPENDENCY_VERSION:
+        fields.add("depends_on")
+        if not is_digest(ticket.get("depends_on")) or ticket["depends_on"] == pin:
+            raise ValueError("Invalid queued prerequisite.")
+    if (version not in (RESUME_VERSION, DEPENDENCY_VERSION) or set(ticket) != fields
+            or not is_digest(ticket["scope_sha256"])
             or fingerprint(ticket["record"]["request"]) != pin):
         raise ValueError("Saved ticket does not match the requested scope.")
     work = ticket["record"]["order"]["work_order"]
@@ -191,6 +210,105 @@ def queue_ticket(root, repo, pin):
     return ticket
 
 
+class QueueBlocked(ValueError):
+    """An exact queued request has not earned permission to resume."""
+
+
+def checkout_pin(ticket):
+    authority = ticket["record"]["request"]["context"]["authority"]
+    return authority["base_commit"], authority["base_tree"]
+
+
+def queue_review_name(pin):
+    return "review-" + resume_name(pin)
+
+
+def queue_review(root, scope, pin, ticket):
+    sealed = read_record(root, scope[0], queue_review_name(pin), queue=True)
+    proof = sealed["proof"]
+    fields = {"version", "ticket_sha256", "candidate_sha256", "builder_receipt_sha256",
+              "capsule_sha256", "snapshot_sha256", "output_sha256", "status",
+              "release_authorized"}
+    if (set(sealed) != {"proof", "proof_sha256"} or fingerprint(proof) != sealed["proof_sha256"]
+            or set(proof) != fields or proof["version"] != REVIEW_VERSION
+            or proof["ticket_sha256"] != fingerprint(ticket)
+            or proof["status"] != "ready_for_human_review" or proof["release_authorized"] is not False
+            or not all(is_digest(proof[k]) for k in fields if k.endswith("_sha256"))):
+        raise ValueError("Prerequisite QA receipt is invalid.")
+    return proof
+
+
+def require_prerequisites(root, scope, pin, ticket):
+    """Check recorded outcomes, not ticket labels or the existence of a staged patch."""
+    seen = {pin}
+    child = ticket
+    while (dep := child.get("depends_on")) is not None:
+        if dep in seen or len(seen) >= QUEUE_LIMIT:
+            raise QueueBlocked("Prerequisite chain is cyclic or exceeds the queue limit.")
+        seen.add(dep)
+        try:
+            predecessor = queue_ticket(root, scope[0], dep)
+            check_resume(predecessor, dep)
+            if (predecessor["scope_sha256"] != fingerprint(scope)
+                    or checkout_pin(predecessor) != checkout_pin(ticket)):
+                raise ValueError("Prerequisite has different scope.")
+            queue_review(root, scope, dep, predecessor)
+        except FileNotFoundError:
+            raise QueueBlocked(f"Prerequisite {dep[:12]} is missing a verified QA receipt.") from None
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            raise QueueBlocked(f"Prerequisite {dep[:12]} has invalid or mismatched evidence.") from None
+        child = predecessor
+
+
+def save_queue_review(root, scope, request, record, packet, replay, capsule, digest, result, run_id):
+    """Controller-only: reconcile the live candidate and observed QA, not uploaded evidence."""
+    from studio_release_skills import review_handoff
+
+    pin = fingerprint(request)
+    try:
+        ticket = queue_ticket(root, scope[0], pin)
+    except FileNotFoundError:
+        return False
+    require_live_request(scope[0], request, pin)
+    check_resume(ticket, pin)
+    if (ticket["scope_sha256"] != fingerprint(scope)
+            or ticket["record"]["request"] != request
+            or ticket["record"]["order"]["work_order_sha256"] != record["work_order_sha256"]):
+        raise ValueError("QA review does not match this queued ticket.")
+    require_prerequisites(root, scope, pin, ticket)
+    # An existing, verified receipt stays immutable even if a later QA run's output differs.
+    try:
+        queue_review(root, scope, pin, ticket)
+    except FileNotFoundError:
+        pass
+    else:
+        return True
+    checked = review_handoff(record, packet, replay, capsule, digest, result, run_id,
+                             langgraph=replay["langgraph"])
+    if checked["status"] != "ready_for_human_review" or checked["release_authorized"] is not False:
+        raise ValueError("Independent QA and release-review evidence are not verified.")
+    proof = {k: result[k] for k in ("candidate_sha256", "builder_receipt_sha256", "capsule_sha256",
+                                    "snapshot_sha256", "output_sha256")}
+    proof.update(version=REVIEW_VERSION, ticket_sha256=fingerprint(ticket),
+                 status=checked["status"], release_authorized=False)
+    store_immutable(root, scope[0], queue_review_name(pin),
+                    {"proof": proof, "proof_sha256": fingerprint(proof)}, queue=True)
+    return True
+
+
+def check_queue_request(root, scope, pin, *, required=False):
+    try:
+        ticket = queue_ticket(root, scope[0], pin)
+    except FileNotFoundError:
+        if required:
+            raise QueueBlocked("The saved queue ticket is missing.")
+        return
+    check_resume(ticket, pin)
+    if ticket["scope_sha256"] != fingerprint(scope):
+        raise QueueBlocked("The saved queue ticket has different scope.")
+    require_prerequisites(root, scope, pin, ticket)
+
+
 def read_resume(root, scope, pin):
     """Read one selected request; do not reinstate its authority here."""
     try:
@@ -202,6 +320,7 @@ def read_resume(root, scope, pin):
         raise ValueError("Saved ticket does not match the requested scope.")
     if not created <= time.time() < expires:
         raise ValueError("Saved request is expired or not yet active.")
+    require_prerequisites(root, scope, pin, ticket)
     return ticket
 
 
@@ -212,7 +331,10 @@ def list_work_queue(root, scope):
     with private_directory(root, scope[0]):
         try:
             with private_directory(root, scope[0], queue=True) as fd, os.scandir(fd) as files:
-                names = [item.name for item in islice(files, QUEUE_LIMIT + 1)]
+                inspected = [item.name for item in islice(files, QUEUE_LIMIT * 2 + 1)]
+                names = [name for name in inspected if not name.startswith("review-resume-")]
+                if len(inspected) > QUEUE_LIMIT * 2:
+                    raise ValueError("The saved work queue is over its listing limit.")
         except FileNotFoundError:
             names = []
     if len(names) > QUEUE_LIMIT:
@@ -230,10 +352,16 @@ def list_work_queue(root, scope):
             if ticket["scope_sha256"] != scope_pin:
                 continue
             created, expires = check_resume(ticket, pin)
-            entries.append({"request_sha256": pin, "title": ticket["brief"]["name"],
-                            "created_at": created, "expires_at": expires,
-                            "status": "expired" if now >= expires else
-                                      "not_yet_active" if now < created else "saved"})
+            entry = {"request_sha256": pin, "title": ticket["brief"]["name"],
+                     "created_at": created, "expires_at": expires,
+                     "status": "expired" if now >= expires else
+                               "not_yet_active" if now < created else "saved"}
+            if entry["status"] == "saved":
+                try:
+                    require_prerequisites(root, scope, pin, ticket)
+                except QueueBlocked as exc:
+                    entry.update(status="blocked", reason=str(exc))
+            entries.append(entry)
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             invalid += 1
     return sorted(entries, key=lambda entry: (entry["created_at"], entry["request_sha256"])), invalid
