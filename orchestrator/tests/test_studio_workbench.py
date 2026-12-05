@@ -509,6 +509,66 @@ class StudioWorkbenchTests(unittest.TestCase):
                 resume(pin)
                 assert_blocked()
 
+    def test_workbench_runs_local_literal_worker_and_keeps_staging_separate(self):
+        with TemporaryDirectory() as directory:
+            repo, outbox = Path(directory) / "source", Path(directory) / "outbox"
+            repo.mkdir()
+            outbox.mkdir(mode=0o700)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            app_file = repo / "studio_app.py"
+            original = (ROOT / "studio_app.py").read_bytes()
+            app_file.write_bytes(original)
+            bounded_git(repo, "add", "studio_app.py")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "pin actual product source")
+            settings = {"AGENTS365_STUDIO_REPOSITORY": str(repo), "AGENTS365_STUDIO_ALLOWED_PATHS": "studio_app.py",
+                        "AGENTS365_STUDIO_MAYA_OUTBOX": str(outbox),
+                        "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
+            option = st.get_option
+            with patch.dict(os.environ, settings), patch("streamlit.get_option",
+                    side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
+                app = self.submit_repo_review()
+                app.button(key="studio_order_draft").click().run()
+                next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
+
+                def run_edit(old, new, name="BUILD_SECTION"):
+                    for label, value in (("Python constant name", name), ("Existing value (JSON literal)", old),
+                                         ("Replacement value (JSON literal)", new)):
+                        next(w for w in app.text_input if w.label == label).set_value(value)
+                    next(b for b in app.button if b.label == "Approve this exact edit and run local worker").click().run()
+                    self.assertFalse(app.exception)
+                run_edit('"Wrong value"', '"Build pilot candidate"')
+                self.assertTrue(any("Local worker blocked" in w.value for w in app.warning))
+                self.assertFalse(list(outbox.glob("response-*.json")))
+                run_edit('"Build candidate"', '"Build pilot candidate"')
+                self.assertTrue(any("Nothing was staged" in w.value for w in app.success))
+                [saved] = list(outbox.glob("response-*.json"))
+                response = json.loads(saved.read_text())
+                pin = fingerprint(response)
+                self.assertIn(pin, saved.name)
+                self.assertIn("BUILD_SECTION = 'Build pilot candidate'", response["patch"])
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                inode = saved.stat().st_ino
+                run_edit('"Build candidate"', '"Build pilot candidate"')
+                self.assertTrue(any("Reused the same unapproved local response" in w.value for w in app.success))
+                self.assertEqual(saved.stat().st_ino, inode)
+
+                def stage(digest):
+                    next(w for w in app.checkbox if w.label == "Use response from private outbox").check()
+                    next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").set_value(digest)
+                    next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+                    self.assertFalse(app.exception)
+
+                stage("")
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                stage(pin)
+                recorded = app.session_state["studio_maya_build"]["result"]["review_record"]
+                self.assertEqual(recorded["receipt"]["patch_sha256"], response["patch_sha256"])
+                self.assertFalse(recorded["receipt"]["release_authorized"])
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+                self.assertEqual(app_file.read_bytes(), original)
+
     def test_repo_order_from_real_workbench_integrates_with_existing_builder_contract(self):
         with TemporaryDirectory() as directory:
             repo = Path(directory)

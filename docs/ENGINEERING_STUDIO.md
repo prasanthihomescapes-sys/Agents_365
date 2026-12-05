@@ -270,3 +270,10 @@ repository source is exported, and nothing scans the outbox or starts a worker. 
 response deposit command above, omit `--request` when using this published request.
 Deleting the selected pickup file stops subsequent retrieval; response approval and expiry
 remain separate. The original download and response upload/paste paths still work.
+
+When the scope is one existing Python file, **Run a bounded local coding task** calls the
+offline literal worker directly from Studio. Enter the constant name and both JSON
+literals, then approve that exact edit. The worker reads the pinned Git blob, drafts one
+same-type constant change, and deposits the response privately. No model, arbitrary
+command, or candidate code runs. The resulting response digest identifies a draft, not
+approval. Review it separately and use the same outbox staging and QA controls above.

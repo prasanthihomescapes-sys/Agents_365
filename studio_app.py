@@ -21,6 +21,7 @@ from studio_maya_inbox import (
     SETTING as MAYA_OUTBOX, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
     save_resume, verify_resume,
 )
+from studio_maya_local_worker import run_literal_worker
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
@@ -502,6 +503,35 @@ def parse_maya_response(text, uploaded):
     return response
 
 
+def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request):
+    refs = request["context"]["evidence"]["base_source_refs"]
+    if not outbox or len(refs) != 1 or refs[0]["state"] != "tracked_at_base" or not refs[0]["path"].endswith(".py"):
+        return
+    path = refs[0]["path"]
+    with st.expander("Run a bounded local coding task"):
+        st.caption("This offline worker drafts one change to an existing Python constant. It does not stage the patch.")
+        st.text(f"Approved worker file: {path}")
+        with st.form("studio_local_literal_" + order_pin):
+            name = st.text_input("Python constant name", max_chars=64)
+            previous = st.text_input("Existing value (JSON literal)", max_chars=1600)
+            replacement = st.text_input("Replacement value (JSON literal)", max_chars=1600)
+            run = st.form_submit_button("Approve this exact edit and run local worker")
+        if not run:
+            return
+        try:
+            edit = {"path": path, "name": name, "previous": json.loads(previous, parse_constant=reject_constant),
+                    "replacement": json.loads(replacement, parse_constant=reject_constant)}
+            result = run_literal_worker(outbox, Path(repo), packet, order, child, order_pin, child_pin,
+                                        request, edit)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
+            st.warning("Local worker blocked. Check the unchanged source, scoped constant and both JSON values.")
+        else:
+            st.success("Reused the same unapproved local response." if result["reused"]
+                       else "Local worker drafted a response in the private outbox. Nothing was staged.")
+            st.caption("Recorded worker evidence. The response digest is an identifier, not approval.")
+            st.json(result)
+
+
 def render_maya_handoff(packet, repository, handoff):
     """Use the same approved local request/response protocol as the CLI."""
     state_key = "studio_maya_build"
@@ -569,6 +599,7 @@ def render_maya_handoff(packet, repository, handoff):
         else:
             st.success("The exact request is already available for local pickup." if reused
                        else "The approved request is ready for local pickup. No coding tool was started.")
+    render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request)
     st.caption("The coding tool can use local pickup or the downloaded request. "
                "Select a response source and enter its separately reviewed digest.")
     ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
