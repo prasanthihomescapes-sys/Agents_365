@@ -1,4 +1,6 @@
-"""Optional private local outbox for one approved Maya request per exact review."""
+"""Private local handoff for approved Maya requests and unapproved responses."""
+import argparse
+import hmac
 import json
 import os
 from contextlib import contextmanager
@@ -10,8 +12,9 @@ import time
 from core import fingerprint
 from engineering_roles import normalize
 from studio_builder_handoff import prepare_builder
-from studio_maya_bridge import MAX_WIRE, make_request
+from studio_maya_bridge import MAX_WIRE, make_request, make_response
 from studio_packet_verify import is_digest, object_pairs, reject_constant
+from studio_work_order import snapshot, status
 from studio_work_order_ui import repository_order
 
 SETTING = "AGENTS365_STUDIO_MAYA_OUTBOX"
@@ -49,7 +52,7 @@ def exact_record(packet, handoff, scope, order):
     return {"version": VERSION, "order": order, "request": request}
 
 
-def write_record(root, repo, name, record):
+def write_record(root, repo, name, record, *, immutable=False):
     data = json.dumps(record, ensure_ascii=False).encode("utf-8")
     if len(data) > MAX_WIRE:
         raise ValueError("The request exceeds its size bound.")
@@ -62,7 +65,11 @@ def write_record(root, repo, name, record):
                 output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+            if immutable:
+                os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+                os.unlink(temporary, dir_fd=directory)
+            else:
+                os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
             os.fsync(directory)
         finally:
             try:
@@ -81,8 +88,12 @@ def read_record(root, repo, name):
                     or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
                 raise ValueError("The saved request is not a private regular file.")
             data = source.read(MAX_WIRE + 1)
+    return decode_record(data)
+
+
+def decode_record(data):
     if not 0 < len(data) <= MAX_WIRE:
-        raise ValueError("Invalid saved request size.")
+        raise ValueError("Invalid Maya envelope size.")
     return json.loads(data.decode("utf-8"), object_pairs_hook=object_pairs,
                       parse_constant=reject_constant)
 
@@ -156,3 +167,78 @@ def verify_resume(ticket, packet, handoff, scope, pin):
             or expected != record or fingerprint(expected["request"]) != pin):
         raise ValueError("Saved request does not reproduce the current verified review.")
     return expected
+
+
+
+def response_name(request_pin, response_pin):
+    if not is_digest(request_pin) or not is_digest(response_pin):
+        raise ValueError("Exact request and response SHA-256 values are required.")
+    return f"response-{request_pin}-{response_pin}.json"
+
+
+def current_request(request):
+    expiry = request["context"]["authority"]["expires_at"]
+    if type(expiry) is not int or not time.time() < expiry or request["release_authorized"] is not False:
+        raise ValueError("The coding request is expired or invalid.")
+    return fingerprint(request)
+
+
+def queue_response(root, repo, request, request_pin, response):
+    """Deposit unapproved response bytes only; never stage or infer approval."""
+    if not is_digest(request_pin) or not hmac.compare_digest(current_request(request), request_pin):
+        raise ValueError("The response must identify the exact current request.")
+    authority = request["context"]["authority"]
+    if snapshot(repo) != {key: authority[key] for key in ("base_commit", "base_tree")} or status(repo):
+        raise ValueError("The response must reference the unchanged source checkout.")
+    if response != make_response(request, response["patch"]):
+        raise ValueError("The response does not bind the request.")
+    response_pin = fingerprint(response)
+    name = response_name(request_pin, response_pin)
+    try:
+        write_record(root, repo, name, response, immutable=True)
+        reused = False
+    except FileExistsError:
+        if read_record(root, repo, name) != response:
+            raise ValueError("The queued response differs from its original bytes.") from None
+        reused = True
+    return {"status": "queued_unapproved", "request_sha256": request_pin, "response_sha256": response_pin,
+            "reused": reused, "staging_authorized": False, "release_authorized": False}
+
+
+def read_queued_response(root, repo, request, approved_response):
+    """Look up exactly one file, selected by the separately reviewed digest."""
+    name = response_name(current_request(request), approved_response)
+    response = read_record(root, repo, name)
+    if (not hmac.compare_digest(fingerprint(response), approved_response)
+            or response != make_response(request, response["patch"])):
+        raise ValueError("The queued response does not match the exact request and approved response.")
+    return response
+
+
+def read_cli_input(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("Select a regular file for the local handoff.")
+        return decode_record(source.read(MAX_WIRE + 1))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Deposit a local Maya response without staging it.")
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--outbox", type=Path, required=True)
+    parser.add_argument("--request", type=Path, required=True)
+    parser.add_argument("--request-sha256", required=True)
+    parser.add_argument("--response", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        result = queue_response(args.outbox, args.repo, read_cli_input(args.request),
+                                args.request_sha256, read_cli_input(args.response))
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+        parser.exit(1, "Maya response not queued: check the request, response, checkout, and private outbox.\n")
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

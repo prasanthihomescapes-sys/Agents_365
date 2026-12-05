@@ -427,13 +427,55 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
                 response = make_response(original, f"diff --git a/{p} b/{p}\nnew file mode 100644\n"
                     f"--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+DIRECT_MAYA_TEST = True\n")
-                next(x for x in app.text_area if x.label == "Maya response JSON").set_value(json.dumps(response))
-                next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
-                self.assertTrue(any("Maya response rejected" in w.value for w in app.warning))
+                request_file = Path(directory) / "request.json"
+                response_file = Path(directory) / "response.json"
+                request_file.write_text(json.dumps(original))
+                response_file.write_text(json.dumps(response))
+                cli = [sys.executable, str(ROOT / "orchestrator/studio_maya_inbox.py"),
+                       "--repo", str(repo), "--outbox", str(outbox), "--request", str(request_file),
+                       "--response", str(response_file), "--request-sha256"]
+                def deposit(request_pin):
+                    return subprocess.run([*cli, request_pin], text=True, capture_output=True, timeout=15)
+                self.assertNotEqual(deposit("0" * 64).returncode, 0)
+                self.assertEqual(len(list(outbox.iterdir())), 1)
+                first = deposit(pin)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                evidence = json.loads(first.stdout)
+                approved = fingerprint(response)
+                self.assertEqual(evidence["response_sha256"], approved)
+                self.assertFalse(evidence["staging_authorized"])
+                self.assertFalse(evidence["reused"])
+                queued = outbox / f"response-{pin}-{approved}.json"
+                self.assertEqual(queued.stat().st_mode & 0o777, 0o600)
+                inode = queued.stat().st_ino
+                self.assertTrue(json.loads(deposit(pin).stdout)["reused"])
+                self.assertEqual(queued.stat().st_ino, inode)
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
-                next(x for x in app.text_area if x.label == "Maya response JSON").set_value(json.dumps(response))
-                next(x for x in app.text_input if x.label == "Approved Maya response SHA-256").set_value(fingerprint(response))
-                next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+
+                def stage_from_outbox(digest, text=""):
+                    next(x for x in app.checkbox if x.label == "Use response from private outbox").check()
+                    next(x for x in app.text_area if x.label == "Maya response JSON").set_value(text)
+                    next(x for x in app.text_input if x.label == "Approved Maya response SHA-256").set_value(digest)
+                    next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+                    self.assertFalse(app.exception)
+
+                def no_candidate():
+                    self.assertTrue(any("Maya response rejected" in w.value for w in app.warning))
+                    self.assertNotIn("result", app.session_state["studio_maya_build"])
+
+                stage_from_outbox("")
+                no_candidate()
+                stage_from_outbox("0" * 64)
+                no_candidate()
+                stage_from_outbox(approved, text=json.dumps(response))
+                no_candidate()
+                prior_bytes = queued.read_bytes()
+                queued.write_text("{}")
+                self.assertNotEqual(deposit(pin).returncode, 0)
+                stage_from_outbox(approved)
+                no_candidate()
+                queued.write_bytes(prior_bytes)
+                stage_from_outbox(approved)
                 result = app.session_state["studio_maya_build"]["result"]
                 self.assertFalse(result["review_record"]["receipt"]["release_authorized"])
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")

@@ -238,3 +238,19 @@ digest, and select **Resume by request SHA-256**. Studio rebuilds the review and
 unchanged checkout, exact file scope and original expiry. This does not approve a response,
 restore a previous QA result, or extend an order. Direct resume stores the brief only when
 selected; legacy saved requests and revision briefs keep their existing resume path.
+
+For an operator and coding tool sharing the same private local outbox, the tool can deposit the
+returned response without opening the Studio UI:
+
+```sh
+python orchestrator/studio_maya_inbox.py --repo /path/to/Agents_365 \
+  --outbox /absolute/private/outbox --request maya-request.json \
+  --request-sha256 REQUEST_SHA256 --response maya-response.json
+```
+
+Deposit binds the response to the exact request and unchanged source, does not stage anything,
+and reports the response digest as an identifier, not as approval. After independently reviewing
+the response, select **Use response from private outbox**, enter the approved response SHA-256,
+and click **Stage approved Maya response**. Do not also upload or paste a response. The Studio
+reads just that exact file and rechecks the request and response before staging. Keep the outbox
+private: deposited responses contain patch bytes. Remove old files when no longer needed.

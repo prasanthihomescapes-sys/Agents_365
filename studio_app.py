@@ -18,7 +18,7 @@ from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
 from studio_maya_inbox import (
-    SETTING as MAYA_OUTBOX, load_outbox, read_resume, save_outbox, save_resume, verify_resume,
+    SETTING as MAYA_OUTBOX, load_outbox, read_queued_response, read_resume, save_outbox, save_resume, verify_resume,
 )
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
@@ -558,22 +558,28 @@ def render_maya_handoff(packet, repository, handoff):
     st.code(fingerprint(request), language=None)
     st.download_button("Download Maya request", json.dumps(request, indent=2),
                        file_name="agents365-maya-request.json", mime="application/json", on_click="ignore")
-    st.caption("Give the request to Maya. Import the response file or paste JSON, then enter the separately reviewed digest.")
+    st.caption("Give the request to Maya. Select a response source and enter its separately reviewed digest.")
     ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
              "order_envelope": order, "contract_pin": child_pin}
     with st.form("studio_maya_response_" + order_pin, clear_on_submit=True):
+        from_outbox = bool(outbox and st.checkbox("Use response from private outbox"))
         uploaded = st.file_uploader("Local Maya response file (optional)", type=["json"])
         wire = st.text_area("Maya response JSON", max_chars=MAX_WIRE)
         response_pin = st.text_input("Approved Maya response SHA-256", max_chars=64)
         stage = st.form_submit_button("Stage approved Maya response")
     if stage:
         try:
-            response = parse_maya_response(wire, uploaded)
+            if from_outbox:
+                if wire.strip() or uploaded is not None:
+                    raise ValueError("Select only one Maya response source.")
+                response = read_queued_response(outbox, repo, request, response_pin)
+            else:
+                response = parse_maya_response(wire, uploaded)
             result = stage_response(Path(repo), ready["jobs"], packet, order, child, order_pin, child_pin,
                                     request, response, response_pin,
                                     langgraph=st.session_state.get("studio_run_engine") == "LangGraph")
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError, AttributeError):
-            st.warning("Maya response rejected. Check the reviewed digest, exact request, and current file scope.")
+            st.warning("Maya response rejected. Check the selected source, reviewed digest, exact request, and current file scope.")
         else:
             saved = {**saved, "result": result}
             st.session_state[state_key] = saved
