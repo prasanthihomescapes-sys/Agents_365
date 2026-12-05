@@ -389,6 +389,89 @@ def prove_maya_file(root, source, plan_root, image_id, *, candidate_only, expiry
     return {**report, "status": release["status"], "isolated_qa": qa, "release_review": release}
 
 
+WORKER_BASE = "2f555c5a4b5d330fc1947154381fa5aed47f6513"
+WORKER_TREE = "b642d52f49f3e66eb2d1040de975dcb2cf48fb1e"
+WORKER_PATCH = "610cfe50b8ebae09ceff091cb59d536300689c7ec91fd6c2124376102a0c220b"
+WORKER_CANDIDATE = "9a1e58ba67e687b250d55af78581eb60545b238c9dec7bdcf892a1dfefc2568c"
+
+
+def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
+    """Re-author, screen and independently test the worker's original real repo edit."""
+    from studio_maya_inbox import read_queued_response
+    from studio_maya_local_worker import run_literal_worker
+    from studio_work_order_ui import repository_order
+
+    pinned = root / "worker-ticket-source"
+    git(source, "clone", "--quiet", "--local", "--no-hardlinks", str(source), str(pinned))
+    git(pinned, "checkout", "--quiet", "--detach", WORKER_BASE)
+    git(pinned, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
+    need(git(pinned, "rev-parse", "HEAD^{tree}").decode().strip() == WORKER_TREE,
+         "Worker proof source tree changed.")
+    ticket = normalize("Clarify the Studio build section label", "Maintenance",
+        "Change the build section label to 'Build review candidate' so reviewers know it is not a release.",
+        "Change only the existing BUILD_SECTION string.\nKeep staged patch review and release approval separate.",
+        "Approved file studio_app.py only; no provider call or release.")
+    packet = run_studio(plan_root, ticket, langgraph=True)
+    handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
+    order = repository_order(packet, handoff, (str(pinned), (APP,)))
+    order_pin = order["work_order_sha256"]
+    child = prepare_builder(pinned, packet, order["work_order"], order_pin, [APP])
+    child_pin = child["contract_sha256"]
+    request = make_request(pinned, packet, order, child, order_pin, child_pin)
+    outbox = root / "worker-ticket-outbox"
+    outbox.mkdir(mode=0o700)
+    edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate",
+            "replacement": "Build review candidate"}
+    args = (outbox, pinned, packet, order, child, order_pin, child_pin, request, edit)
+    authored = run_literal_worker(*args)
+    replayed = run_literal_worker(*args)
+    need(authored["status"] == "queued_unapproved" and authored["patch_sha256"] == WORKER_PATCH
+         and authored["worker_skill"] == LOCAL_SKILL and not authored["reused"]
+         and not authored["staging_authorized"] and not authored["release_authorized"]
+         and not authored["provider_called"] and replayed == {**authored, "reused": True},
+         "Offline worker output or idempotence does not match the original proof.")
+    try:
+        read_queued_response(outbox, pinned, request, "0" * 64)
+    except (OSError, ValueError):
+        pass
+    else:
+        raise RuntimeError("Unapproved worker response was read.")
+    # The CI proof supplies the exact operator pin in a disposable fixture only.
+    response_pin = authored["response_sha256"]
+    response = read_queued_response(outbox, pinned, request, response_pin)
+    stage_args = (pinned, root / "worker-ticket-jobs", packet, order, child, order_pin,
+                  child_pin, request, response, response_pin)
+    staged = stage_response(*stage_args, langgraph=True)
+    repeated = stage_response(*stage_args, langgraph=False)
+    record = staged["review_record"]
+    need(record["receipt"]["candidate_sha256"] == WORKER_CANDIDATE
+         and record["receipt"]["patch_sha256"] == WORKER_PATCH
+         and repeated["reused"] and repeated["review_record"] == record
+         and not staged["quality"]["blocks_qa"] and not git(pinned, "status", "--porcelain"),
+         "Worker candidate did not match its original bytes, evidence or scoped source.")
+    observed = {r["role"]: {"skill": r["skill"], "output_sha256": r["output_sha256"]}
+                for r in staged["team"]["steps"]}
+    observed.update({r["role"]: {"skill": r["skill"], "output_sha256": fingerprint(r)}
+                     for r in staged["quality"]["checks"]})
+    report = {"status": "qa_not_run", "base_commit": WORKER_BASE, "candidate_sha256": WORKER_CANDIDATE,
+              "patch_sha256": WORKER_PATCH, "authoring": authored, "observed_roles": observed,
+              "staging_pin_simulated_in_disposable_fixture": True, "release_authorized": False}
+    if candidate_only:
+        return report
+    cap = prepare(Path(record["candidate_path"]), packet, record["work_order"], order_pin, image_id, "studio-unit")
+    capsule, pin = cap["capsule"], cap["capsule_sha256"]
+    run_id = ready_for_qa(record, packet, capsule, pin)
+    qa = run_candidate_qa(record, packet, staged, capsule, pin, langgraph=True)
+    release = review_handoff(record, packet, staged, capsule, pin, qa, run_id, langgraph=True)
+    observed["qa"] = {"skill": qa["qa_skill"], "output_sha256": fingerprint(qa)}
+    observed.update({role: {"skill": step["skill"], "output_sha256": fingerprint(step)}
+                     for role, step in release["steps"].items()})
+    need(qa["test_suite_passed"] is True and qa["candidate_sha256"] == WORKER_CANDIDATE
+         and set(ROLES) == observed.keys() and release["status"] == "ready_for_human_review"
+         and release["release_authorized"] is False, "Worker case failed the independent QA or release boundary.")
+    return {**report, "status": release["status"], "isolated_qa": qa, "release_review": release}
+
+
 def prove(root, *, image_id, base_image, candidate_only=False):
     head = git(ROOT, "rev-parse", "HEAD").decode().strip()
     source = root / "source"
@@ -400,6 +483,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
     maya_handoff = prove_maya_handoff(root, source, plan_root, image_id, candidate_only=candidate_only)
     maya_file = prove_maya_file(root, source, plan_root, image_id, candidate_only=candidate_only)
     maya_expiry = prove_maya_file(root, source, plan_root, image_id, candidate_only=candidate_only, expiry=True)
+    worker_ticket = prove_worker_ticket(root, source, plan_root, image_id, candidate_only=candidate_only)
     fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
     initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
     ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
@@ -440,7 +524,8 @@ def prove(root, *, image_id, base_image, candidate_only=False):
               "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
               "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False,
               "local_authoring": local_authoring, "maya_handoff": maya_handoff,
-              "maya_file_import": maya_file, "maya_request_expiry": maya_expiry}
+              "maya_file_import": maya_file, "maya_request_expiry": maya_expiry,
+              "offline_worker_ticket": worker_ticket}
     if candidate_only:
         return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
 
@@ -500,6 +585,11 @@ def main():
           expiry["candidate_sha256"], expiry["patch_sha256"])
     if expiry.get("isolated_qa"):
         print("Maya expiry QA snapshot:", expiry["isolated_qa"]["snapshot_sha256"])
+    worker = result["offline_worker_ticket"]
+    print(f"Offline worker ticket proof: {len(worker['observed_roles'])}/15 observed ({worker['status']})",
+          worker["candidate_sha256"], worker["patch_sha256"])
+    if worker.get("isolated_qa"):
+        print("Offline worker QA snapshot:", worker["isolated_qa"]["snapshot_sha256"])
     print("Maya bridge result:", result["maya_handoff"]["status"], result["maya_handoff"]["patch_sha256"])
     if result["maya_handoff"].get("isolated_qa"):
         print("Maya bridge QA snapshot:", result["maya_handoff"]["isolated_qa"]["snapshot_sha256"])
