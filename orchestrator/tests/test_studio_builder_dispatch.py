@@ -12,6 +12,7 @@ from studio_builder_dispatch import DispatchBlocked, dispatch
 from studio_builder_handoff import bounded_git, prepare_builder
 from studio_offline_builder import CRITERIA, GOAL, OfflineBuilder, TARGET
 from studio_work_order import draft
+from task_io import Action, Grant, Source, TaskIO
 
 
 class StudioBuilderDispatchTests(unittest.TestCase):
@@ -32,12 +33,12 @@ class StudioBuilderDispatchTests(unittest.TestCase):
         self.child = prepare_builder(self.repo, self.packet, self.scope["work_order"],
                                      self.scope["work_order_sha256"], [TARGET])
 
-    def run_dispatch(self, adapter, *, order_digest=None, contract_digest=None):
+    def run_dispatch(self, adapter, *, order_digest=None, contract_digest=None, background_notice=None):
         return dispatch(self.repo, self.jobs, self.packet, self.scope["work_order"],
                         self.scope["work_order_sha256"] if order_digest is None else order_digest,
                         self.child["contract"],
                         self.child["contract_sha256"] if contract_digest is None else contract_digest,
-                        adapter)
+                        adapter, background_notice=background_notice)
 
     def test_dispatch_receives_only_projected_context_and_stages_generated_bytes_once(self):
         offline = OfflineBuilder()
@@ -118,3 +119,31 @@ class StudioBuilderDispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(DispatchBlocked, "recorded_patch_unverified"):
             self.run_dispatch(worker)
         worker.propose.assert_called_once()
+
+
+    def test_coding_with_connected_gmail_ignores_urgent_alert_before_any_access(self):
+        gmail, memory, notifications = Mock(), Mock(), Mock()
+        connected = {Grant(Source.GMAIL, Action.READ, "example-mail"): gmail,
+                     Grant(Source.GMAIL, Action.RETAIN, "task-memory"): memory,
+                     Grant(Source.GMAIL, Action.NOTIFY, "private-room"): notifications}
+
+        def with_connected_gmail(**kwargs):
+            return TaskIO(**{**kwargs, "handlers": {**kwargs["handlers"], **connected}})
+
+        alert = (Source.GMAIL, "example-mail", {"urgency": "critical", "subject": "private fixture alert"})
+        worker = Mock(adapter_id=OfflineBuilder().adapter_id)
+        worker.propose.side_effect = OfflineBuilder().propose
+        with patch("studio_builder_dispatch.TaskIO", side_effect=with_connected_gmail):
+            self.run_dispatch(worker, background_notice=alert)
+            second = self.run_dispatch(worker, background_notice=alert)
+
+        gmail.assert_not_called()
+        memory.assert_not_called()
+        notifications.assert_not_called()
+        worker.propose.assert_called_once()
+        self.assertNotIn(alert[2]["subject"], json.dumps(worker.propose.call_args.args))
+        self.assertTrue(second["reused_staged_candidate"])
+        with sqlite3.connect(self.jobs / "dispatch.sqlite") as db:
+            self.assertEqual(db.execute("SELECT source,action,reason FROM task_io_denials_v1").fetchall(),
+                             [("gmail", "read", "scope_missing")])
+            self.assertNotIn(alert[2]["subject"], "\n".join(db.iterdump()))

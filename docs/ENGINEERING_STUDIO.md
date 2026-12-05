@@ -152,3 +152,24 @@ The QA Docker profile and base image pins are unchanged, and the rehearsal does 
 the patch, grant permissions, or perform external model inference. Without a Docker CLI and
 socket, use `--candidate-only` to verify the revision and pre-QA roles; the report explicitly
 leaves QA, Reliability and Release unobserved.
+
+### Task-scoped I/O boundary
+
+Studio's Builder dispatch creates a host-side scope from the verified work order and child
+contract. Its only grants are to obtain the approved local patch proposal and journal that
+proposal for the same contract. A configured connection is only an available handler: it
+does not grant search, read, send, memory retention, or notification. A background signal
+is a hint to fetch a reference, not evidence or authority; coding has no mail grant.
+
+The boundary checks an exact source, action and target before invoking the host handler.
+Connector results stay behind task-local handles. A different task cannot reuse those handles,
+and memory or notification sinks require separate grants even when collection was authorized.
+Task exit clears the handles, and expiry is checked before and after a connector call. The
+Builder's denial journal only retains task fingerprints and fixed labels, never alert content
+or connector targets. Replay checks the scope again without invoking the adapter twice.
+
+The regression uses fake connected Gmail, memory and notification handlers at the real
+Builder dispatch boundary. It verifies that an urgent synthetic alert triggers none of them
+and appears in neither the Builder request nor its journal. Studio does not connect live Gmail.
+This is a boundary for trusted host integrations, not a sandbox for arbitrary adapter code.
+New connectors must use it rather than passing credentials or unchecked payloads to workers.

@@ -12,6 +12,7 @@ from pathlib import Path
 from core import encode, fingerprint
 from studio_builder_handoff import prepare_builder, private_jobs, stage_builder_patch, touched_paths
 from studio_packet_verify import is_digest, load_packet
+from task_io import AccessDenied, Action, Grant, Source, TaskIO
 
 ADAPTER_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 SCHEMA = """
@@ -24,6 +25,15 @@ CREATE TABLE IF NOT EXISTS builder_dispatch_v1 (
     CHECK ((state = 'produced' AND patch IS NOT NULL AND patch_sha256 IS NOT NULL)
         OR (state != 'produced' AND patch IS NULL AND patch_sha256 IS NULL))
 );
+CREATE TABLE IF NOT EXISTS task_io_denials_v1 (
+    id INTEGER PRIMARY KEY, task_sha256 TEXT NOT NULL, source TEXT NOT NULL,
+    action TEXT NOT NULL, reason TEXT NOT NULL,
+    UNIQUE(task_sha256, source, action, reason)
+);
+CREATE TRIGGER IF NOT EXISTS task_io_denials_v1_update
+BEFORE UPDATE ON task_io_denials_v1 BEGIN SELECT RAISE(ABORT,'immutable denial'); END;
+CREATE TRIGGER IF NOT EXISTS task_io_denials_v1_delete
+BEFORE DELETE ON task_io_denials_v1 BEGIN SELECT RAISE(ABORT,'immutable denial'); END;
 CREATE TRIGGER IF NOT EXISTS builder_dispatch_v1_update
 BEFORE UPDATE ON builder_dispatch_v1
 WHEN OLD.state != 'started' OR NEW.state = 'started'
@@ -88,7 +98,8 @@ def verify_scope(repo, payload, paths):
     need(set(changed) <= set(paths), "adapter_returned_out_of_scope_patch")
 
 
-def dispatch(repo, jobs_root, packet, order, approved_order, contract, approved_contract, adapter):
+def dispatch(repo, jobs_root, packet, order, approved_order, contract, approved_contract, adapter,
+             *, background_notice=None):
     """Only trusted host code may choose an adapter; the brief cannot select it."""
     need(isinstance(contract, dict) and is_digest(approved_contract)
          and hmac.compare_digest(fingerprint(contract), approved_contract), "child_contract_unverified")
@@ -112,24 +123,53 @@ def dispatch(repo, jobs_root, packet, order, approved_order, contract, approved_
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA synchronous=FULL")
             db.executescript(SCHEMA)
-            patch = reserve(db, approved_contract, plan_digest)
-            replayed = patch is not None
-            if patch is None:
-                # No repo location, raw source, approval pins, or credentials cross this boundary.
-                request = json.loads(encode({"context": contract["context"], "dispatch_id": plan_digest}))
+            def audit(event):
+                with db:
+                    db.execute("INSERT OR IGNORE INTO task_io_denials_v1(task_sha256,source,action,reason) VALUES (?,?,?,?)",
+                               (approved_contract, event["source"], event["action"], event["reason"]))
+
+            propose = Grant(Source.PATCH_REPLAY, Action.PROPOSE_PATCH, approved_contract)
+            persist = Grant(Source.PATCH_REPLAY, Action.RETAIN, approved_contract)
+
+            def persist_patch(candidate):
+                verify_scope(repo, candidate, paths)
+                record(db, approved_contract, "produced", candidate)
+
+            with TaskIO(grants=(propose, persist), expires_at=order["expires_at"],
+                        handlers={propose: adapter.propose, persist: persist_patch}, audit=audit) as scope:
+                if background_notice is not None:
+                    # A host may deliver a reference, never authority. The coding
+                    # purpose has no connector grant regardless of urgency.
+                    try:
+                        scope.background_notice(*background_notice)
+                    except AccessDenied:
+                        pass
                 try:
-                    patch = adapter.propose(request)
-                except Exception:
-                    # There may have been a provider effect; do not turn uncertainty into a retry.
-                    raise DispatchBlocked("adapter_outcome_unknown_reconcile_before_retry") from None
-                try:
+                    scope.check(Source.PATCH_REPLAY, Action.PROPOSE_PATCH, approved_contract)
+                except AccessDenied:
+                    raise DispatchBlocked("task_scope_inactive") from None
+                patch = reserve(db, approved_contract, plan_digest)
+                replayed = patch is not None
+                if patch is None:
+                    # No credentials, task gateway, or source references from background jobs cross this boundary.
+                    request = json.loads(encode({"context": contract["context"], "dispatch_id": plan_digest}))
+                    try:
+                        handle = scope.request(Source.PATCH_REPLAY, Action.PROPOSE_PATCH, approved_contract, request)
+                        patch = scope.read_local_result(handle)
+                    except AccessDenied:
+                        raise DispatchBlocked("task_scope_inactive") from None
+                    except Exception:
+                        # An unknown adapter outcome must never become an automatic retry.
+                        raise DispatchBlocked("adapter_outcome_unknown_reconcile_before_retry") from None
+                    try:
+                        scope.deliver(handle, Action.RETAIN, approved_contract)
+                    except AccessDenied:
+                        raise DispatchBlocked("task_scope_inactive") from None
+                    except DispatchBlocked:
+                        record(db, approved_contract, "rejected")
+                        raise
+                else:
                     verify_scope(repo, patch, paths)
-                except DispatchBlocked:
-                    record(db, approved_contract, "rejected")
-                    raise
-                record(db, approved_contract, "produced", patch)
-            else:
-                verify_scope(repo, patch, paths)
     except sqlite3.Error:
         raise DispatchBlocked("dispatch_journal_unverified_reconcile_before_retry") from None
 
