@@ -557,6 +557,8 @@ def render_maya_handoff(packet, repository, handoff):
         return True
     request = saved["request"]
     st.code(fingerprint(request), language=None)
+    deadline = datetime.fromtimestamp(request["context"]["authority"]["expires_at"], tz=timezone.utc)
+    st.caption(f"Approved request expires {deadline:%Y-%m-%d %H:%M:%S} UTC")
     st.download_button("Download Maya request", json.dumps(request, indent=2),
                        file_name="agents365-maya-request.json", mime="application/json", on_click="ignore")
     if outbox and st.button("Publish approved Maya request to local outbox", key="studio_pickup_" + order_pin):

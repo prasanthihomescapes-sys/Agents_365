@@ -305,6 +305,8 @@ class StudioWorkbenchTests(unittest.TestCase):
                 next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
                 request = app.session_state["studio_maya_build"]["request"]
                 self.assertEqual(request["recipient"], "maya")
+                deadline = strftime("%Y-%m-%d %H:%M:%S", gmtime(request["context"]["authority"]["expires_at"]))
+                self.assertTrue(any(x.value == f"Approved request expires {deadline} UTC" for x in app.caption))
                 self.assertEqual(request["context"]["authority"]["allow_paths"], [p])
                 self.assertNotIn(str(repo), json.dumps(request))
                 diff = f"diff --git a/{p} b/{p}\nnew file mode 100644\n--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+LOCAL_MAYA_TEST = True\n"

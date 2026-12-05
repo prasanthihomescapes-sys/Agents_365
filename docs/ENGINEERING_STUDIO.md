@@ -257,7 +257,8 @@ private: deposited responses contain patch bytes. Remove old files when no longe
 
 To avoid sending a request file to a coding tool on the same local computer, click
 **Publish approved Maya request to local outbox** after approving the request. Supply the
-tool with the displayed request SHA-256:
+tool with the displayed request SHA-256. The UTC expiry shown beside it is the original
+work order deadline. Publishing or resuming a request does not extend it:
 
 ```sh
 python orchestrator/studio_maya_inbox.py --repo /path/to/Agents_365 \
