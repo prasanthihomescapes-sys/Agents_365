@@ -277,3 +277,9 @@ literals, then approve that exact edit. The worker reads the pinned Git blob, dr
 same-type constant change, and deposits the response privately. No model, arbitrary
 command, or candidate code runs. The resulting response digest identifies a draft, not
 approval. Review it separately and use the same outbox staging and QA controls above.
+
+After a restart, resume the same active request, then select **Recover saved local worker
+draft**. Studio retrieves the existing draft evidence without running the worker again or
+restoring staging approval. A repeat of the exact edit reuses the same saved draft; a
+different edit requires a fresh work order. The original expiry and source checks still
+apply. The private draft record contains patch bytes; remove old records when no longer needed.

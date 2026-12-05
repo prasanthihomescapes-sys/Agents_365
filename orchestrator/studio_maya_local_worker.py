@@ -1,8 +1,8 @@
 """Run the fixed offline literal skill on one explicitly approved Studio edit."""
 from core import fingerprint
-from studio_literal_builder import LiteralBlocked, LiteralBuilder, SKILL, edit_plan
+from studio_literal_builder import LiteralBlocked, LiteralBuilder, edit_plan
 from studio_maya_bridge import make_request, make_response
-from studio_maya_inbox import queue_response, require_live_request
+from studio_maya_inbox import require_live_request, save_worker_draft, worker_draft, worker_receipt
 
 
 def run_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request, edit):
@@ -14,8 +14,19 @@ def run_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin,
     require_live_request(repo, expected, request_pin)
     contract = child["contract"]
     plan = edit_plan(edit, contract)
+    try:
+        prior = worker_draft(outbox, repo, expected)
+    except FileNotFoundError:
+        pass
+    else:
+        if prior["plan"] != plan:
+            raise LiteralBlocked("This request already has a draft for a different edit.")
+        return worker_receipt(prior, reused=True)
     patch = LiteralBuilder(repo, contract, edit).propose(expected)
     response = make_response(expected, patch.decode("utf-8"))
-    deposit = queue_response(outbox, repo, expected, request_pin, response)
-    return {**deposit, "worker_skill": SKILL, "edit_plan_sha256": fingerprint(plan),
-            "patch_sha256": response["patch_sha256"], "provider_called": False}
+    return save_worker_draft(outbox, repo, expected, plan, response)
+
+
+def recover_literal_worker(outbox, repo, request):
+    """Return only safe evidence about a saved draft, without calling the worker."""
+    return worker_receipt(worker_draft(outbox, repo, request), reused=True)

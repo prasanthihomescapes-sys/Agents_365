@@ -21,7 +21,7 @@ from studio_maya_inbox import (
     SETTING as MAYA_OUTBOX, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
     save_resume, verify_resume,
 )
-from studio_maya_local_worker import run_literal_worker
+from studio_maya_local_worker import recover_literal_worker, run_literal_worker
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
@@ -511,6 +511,15 @@ def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, c
     with st.expander("Run a bounded local coding task"):
         st.caption("This offline worker drafts one change to an existing Python constant. It does not stage the patch.")
         st.text(f"Approved worker file: {path}")
+        if st.button("Recover saved local worker draft", key="studio_recover_worker_" + order_pin):
+            try:
+                restored = recover_literal_worker(outbox, Path(repo), request)
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
+                st.warning("No verified worker draft could be recovered for this current request.")
+            else:
+                st.success("Recovered the existing draft. The worker was not rerun and nothing was staged.")
+                st.caption("Recovered evidence only. The response still needs separate approval.")
+                st.json(restored)
         with st.form("studio_local_literal_" + order_pin):
             name = st.text_input("Python constant name", max_chars=64)
             previous = st.text_input("Existing value (JSON literal)", max_chars=1600)

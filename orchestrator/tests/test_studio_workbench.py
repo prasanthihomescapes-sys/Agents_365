@@ -530,7 +530,10 @@ class StudioWorkbenchTests(unittest.TestCase):
                     side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
                 app = self.submit_repo_review()
                 app.button(key="studio_order_draft").click().run()
+                next(w for w in app.checkbox if w.label == "Save the non-sensitive brief for direct resume").check()
                 next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
+                request = app.session_state["studio_maya_build"]["request"]
+                request_pin = fingerprint(request)
 
                 def run_edit(old, new, name="BUILD_SECTION"):
                     for label, value in (("Python constant name", name), ("Existing value (JSON literal)", old),
@@ -540,19 +543,38 @@ class StudioWorkbenchTests(unittest.TestCase):
                     self.assertFalse(app.exception)
                 run_edit('"Wrong value"', '"Build pilot candidate"')
                 self.assertTrue(any("Local worker blocked" in w.value for w in app.warning))
-                self.assertFalse(list(outbox.glob("response-*.json")))
+                self.assertFalse(list(outbox.glob("worker-*.json")))
                 run_edit('"Build candidate"', '"Build pilot candidate"')
                 self.assertTrue(any("Nothing was staged" in w.value for w in app.success))
-                [saved] = list(outbox.glob("response-*.json"))
-                response = json.loads(saved.read_text())
+                [saved] = list(outbox.glob("worker-*.json"))
+                response = json.loads(saved.read_text())["draft"]["response"]
                 pin = fingerprint(response)
-                self.assertIn(pin, saved.name)
+                self.assertEqual(saved.name, f"worker-{request_pin}.json")
                 self.assertIn("BUILD_SECTION = 'Build pilot candidate'", response["patch"])
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
                 inode = saved.stat().st_ino
-                run_edit('"Build candidate"', '"Build pilot candidate"')
-                self.assertTrue(any("Reused the same unapproved local response" in w.value for w in app.success))
-                self.assertEqual(saved.stat().st_ino, inode)
+                with patch("studio_maya_local_worker.LiteralBuilder.propose",
+                           side_effect=AssertionError("recovery reran the worker")) as author:
+                    run_edit('"Build candidate"', '"Build pilot candidate"')
+                    self.assertTrue(any("Reused the same unapproved local response" in w.value for w in app.success))
+                    run_edit('"Build candidate"', '"A different edit"')
+                    self.assertTrue(any("Local worker blocked" in w.value for w in app.warning))
+                    self.assertEqual(saved.stat().st_ino, inode)
+
+                    app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                    next(w for w in app.text_input if w.label == "Saved Maya request SHA-256").set_value(request_pin)
+                    next(b for b in app.button if b.label == "Resume by request SHA-256").click().run()
+                    data = saved.read_bytes()
+                    saved.write_text("{}")
+                    next(b for b in app.button if b.label == "Recover saved local worker draft").click().run()
+                    self.assertTrue(any("No verified worker draft" in w.value for w in app.warning))
+                    saved.write_bytes(data)
+                    next(b for b in app.button if b.label == "Recover saved local worker draft").click().run()
+                    self.assertTrue(any("worker was not rerun" in w.value for w in app.success))
+                    self.assertTrue(any(pin in w.value for w in app.json))
+                    self.assertNotIn("result", app.session_state["studio_maya_build"])
+                    self.assertEqual(next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").value, "")
+                    author.assert_not_called()
 
                 def stage(digest):
                     next(w for w in app.checkbox if w.label == "Use response from private outbox").check()

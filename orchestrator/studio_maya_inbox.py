@@ -12,6 +12,7 @@ import time
 from core import fingerprint
 from engineering_roles import normalize
 from studio_builder_handoff import prepare_builder
+from studio_literal_builder import SKILL as WORKER_SKILL, edit_plan
 from studio_maya_bridge import MAX_WIRE, REQUEST_VERSION, make_request, make_response
 from studio_packet_verify import is_digest, object_pairs, reject_constant
 from studio_work_order import snapshot, status
@@ -237,10 +238,56 @@ def queue_response(root, repo, request, request_pin, response):
             "reused": reused, "staging_authorized": False, "release_authorized": False}
 
 
+WORKER_DRAFT_VERSION = "studio-offline-worker-draft-v1"
+
+
+def worker_name(request_pin):
+    if not is_digest(request_pin):
+        raise ValueError("The exact request SHA-256 is required.")
+    return f"worker-{request_pin}.json"
+
+
+def worker_draft(root, repo, request):
+    """Read only the draft bound to this live request, never an approval."""
+    pin = current_request(request)
+    require_live_request(repo, request, pin)
+    record = read_record(root, repo, worker_name(pin))
+    body = record["draft"]
+    if (set(record) != {"draft", "draft_sha256"} or record["draft_sha256"] != fingerprint(body)
+            or set(body) != {"version", "plan", "response"} or body["version"] != WORKER_DRAFT_VERSION
+            or body["plan"] != edit_plan(body["plan"]["edit"], request)
+            or body["response"] != make_response(request, body["response"]["patch"])):
+        raise ValueError("The saved worker draft does not match the live request and evidence.")
+    return body
+
+
+def save_worker_draft(root, repo, request, plan, response):
+    """Atomically bind response and recovery evidence without granting staging approval."""
+    pin = current_request(request)
+    require_live_request(repo, request, pin)
+    if plan != edit_plan(plan["edit"], request) or response != make_response(request, response["patch"]):
+        raise ValueError("The worker draft does not match the approved scope.")
+    draft = {"version": WORKER_DRAFT_VERSION, "plan": plan, "response": response}
+    reused = store_immutable(root, repo, worker_name(pin), {"draft": draft, "draft_sha256": fingerprint(draft)})
+    return worker_receipt(draft, reused=reused)
+
+
+def worker_receipt(draft, *, reused):
+    response = draft["response"]
+    return {"status": "queued_unapproved", "request_sha256": response["request_sha256"],
+            "response_sha256": fingerprint(response), "patch_sha256": response["patch_sha256"],
+            "worker_skill": WORKER_SKILL, "edit_plan_sha256": fingerprint(draft["plan"]),
+            "reused": reused, "provider_called": False, "staging_authorized": False,
+            "release_authorized": False}
+
+
 def read_queued_response(root, repo, request, approved_response):
     """Look up exactly one file, selected by the separately reviewed digest."""
     name = response_name(current_request(request), approved_response)
-    response = read_record(root, repo, name)
+    try:
+        response = read_record(root, repo, name)
+    except FileNotFoundError:
+        response = worker_draft(root, repo, request)["response"]
     if (not hmac.compare_digest(fingerprint(response), approved_response)
             or response != make_response(request, response["patch"])):
         raise ValueError("The queued response does not match the exact request and approved response.")
