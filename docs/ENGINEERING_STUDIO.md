@@ -197,3 +197,15 @@ and requires separately approved isolated QA before human release review. A retr
 recorded patch rather than authoring again. CI checks a real heading change in `studio_app.py`
 and retains the fresh Builder and QA evidence next to the existing 15-role replay regression.
 This tool is purpose-built for single constant edits, not general-purpose autonomous coding.
+
+### Maya as the interim coding tool
+
+`orchestrator/studio_maya_bridge.py request` writes a local request addressed to Maya
+from an independently pinned work order and Builder contract. It includes the requirements
+and exact approved source references, but no checkout paths, credentials, or raw source.
+Maya receives the request via the local handoff and authors a patch. The `stage` command
+requires a separate response pin, revalidates the current work order and request, then routes
+the patch through scoped Builder staging and specialist checks. QA remains separately approved.
+Use `--help` on the two commands for their exact arguments. This is a file-based bridge, not
+an API that calls ChatGPT automatically. No provider credentials or paid calls are needed.
+The CI rehearsal verifies the recorded Maya-authored patch bytes without another inference call.

@@ -53,7 +53,8 @@ def verified_replay(path, digest, packet, handoff):
     if is_local:
         return {"repo": repo, "jobs": jobs, "order_envelope": order, "contract": contract, "contract_pin": contract_pin,
                 "adapter": LiteralBuilder(repo, contract, config["edit"]), "approved_config_sha256": digest,
-                "builder_skill": LITERAL_SKILL, "fresh_authoring": True,
+                "builder_skill": LITERAL_SKILL, "builder_tool": "author_patch_from_frozen_python_blob",
+                "fresh_authoring": True,
                 "edit_target": (config["edit"]["path"], config["edit"]["name"])}
     wire, plan_pin = config["plan"]["plan"], config["plan"]["plan_sha256"]
     response = local_path(config["response_file"])

@@ -16,6 +16,7 @@ from engineering_studio import run_studio
 from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_model_replay import Route
+from studio_maya_bridge import SKILL as MAYA_SKILL, make_request, make_response, stage_response
 from studio_local_builder_cli import configuration
 from studio_literal_builder import SKILL as LOCAL_SKILL
 from studio_builder_handoff import bounded_git
@@ -142,6 +143,53 @@ def prove_local_authoring(root, source, plan_root, image_id, *, candidate_only):
     return {**result, "status": review["status"], "isolated_qa": qa}
 
 
+def prove_maya_handoff(root, source, plan_root, image_id, *, candidate_only):
+    """Re-run the actual Maya-authored diff against the scoped Studio workbench."""
+    patch = (ROOT / "scripts/fixtures/studio-maya-qa-guidance.patch").read_text()
+    patch_pin = sha256(patch.encode()).hexdigest()
+    need(patch_pin == "f1c853b7dec956e05f061a55aab0f45c9037d3df9728916e00eca2c7061379f7",
+         "Recorded Maya patch bytes changed.")
+    packet = run_studio(plan_root, normalize("Tell Studio operators how to enable Independent QA", "Maintenance",
+        "Explain why Independent QA cannot run until separately approved evidence is configured.",
+        "Show the exact configuration labels when no QA capsule is configured.\n"
+        "Do not add an execution fallback or grant QA/release approval.",
+        "Only change the Studio workbench copy. No provider calls or release."), langgraph=True)
+    order = draft(source, packet, fingerprint(packet), [APP], 1200)
+    order_pin = order["work_order_sha256"]
+    child = prepare_builder(source, packet, order["work_order"], order_pin, [APP])
+    approved = (order_pin, child["contract_sha256"])
+    request = make_request(source, packet, order, child, *approved)
+    response = make_response(request, patch)
+    args = (source, root / "jobs", packet, order, child, *approved, request, response)
+    try:
+        stage_response(*args, "1" * 64)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Unapproved Maya response was accepted.")
+    staged = stage_response(*args, fingerprint(response))
+    repeat = stage_response(*args, fingerprint(response))
+    rec = staged["review_record"]
+    need(staged["team"]["steps"][-1]["skill"] == MAYA_SKILL
+         and rec["receipt"]["patch_sha256"] == patch_pin and not staged["quality"]["blocks_qa"]
+         and staged["reused"] is False and repeat["reused"] is True
+         and not git(source, "status", "--porcelain"), "Maya response, scope, or replay did not reconcile.")
+    report = {"status": "qa_not_run", "skill": MAYA_SKILL, "patch_sha256": patch_pin,
+              "request_sha256": fingerprint(request), "response_sha256": fingerprint(response),
+              "candidate_sha256": rec["receipt"]["candidate_sha256"], "provider_called": False,
+              "release_authorized": False}
+    if candidate_only:
+        return report
+    cap = prepare(Path(rec["candidate_path"]), packet, rec["work_order"], order_pin, image_id, "studio-unit")
+    capsule, pin = cap["capsule"], cap["capsule_sha256"]
+    qa = run_candidate_qa(rec, packet, staged, capsule, pin, langgraph=True)
+    release = review_handoff(rec, packet, staged, capsule, pin, qa,
+                            ready_for_qa(rec, packet, capsule, pin), langgraph=True)
+    need(qa["test_suite_passed"] is True and release["status"] == "ready_for_human_review"
+         and release["release_authorized"] is False, "Maya-authored patch failed isolated QA or release review.")
+    return {**report, "status": release["status"], "isolated_qa": qa}
+
+
 def prove(root, *, image_id, base_image, candidate_only=False):
     head = git(ROOT, "rev-parse", "HEAD").decode().strip()
     source = root / "source"
@@ -150,6 +198,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
     git(source, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
     plan_root = root / "plans"
     local_authoring = prove_local_authoring(root, source, plan_root, image_id, candidate_only=candidate_only)
+    maya_handoff = prove_maya_handoff(root, source, plan_root, image_id, candidate_only=candidate_only)
     fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
     initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
     ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
@@ -189,7 +238,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
               "feedback_sha256": feedback_pin, "revision_packet_sha256": fingerprint(revised),
               "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
               "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False,
-              "local_authoring": local_authoring}
+              "local_authoring": local_authoring, "maya_handoff": maya_handoff}
     if candidate_only:
         return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
 
@@ -239,6 +288,9 @@ def main():
     print("Fresh Builder result:", result["local_authoring"]["status"], result["local_authoring"]["candidate_sha256"])
     if result["local_authoring"].get("isolated_qa"):
         print("Fresh Builder QA snapshot:", result["local_authoring"]["isolated_qa"]["snapshot_sha256"])
+    print("Maya bridge result:", result["maya_handoff"]["status"], result["maya_handoff"]["patch_sha256"])
+    if result["maya_handoff"].get("isolated_qa"):
+        print("Maya bridge QA snapshot:", result["maya_handoff"]["isolated_qa"]["snapshot_sha256"])
     print("Evidence file SHA-256:", sha256(args.output.read_bytes()).hexdigest())
     if result.get("isolated_qa"):
         print("Isolated QA snapshot SHA-256:", result["isolated_qa"]["snapshot_sha256"])
