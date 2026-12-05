@@ -270,6 +270,53 @@ class StudioWorkbenchTests(unittest.TestCase):
         self.assertTrue(any("15 of 15 roles verified" in x.value for x in app.caption))
         return app
 
+    def test_maya_workbench_issues_bound_request_and_stages_only_approved_response(self):
+        from studio_maya_bridge import make_response
+
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "pinned base")
+            p = "orchestrator/maya_ui.py"
+            settings = {"AGENTS365_STUDIO_REPOSITORY": str(repo), "AGENTS365_STUDIO_ALLOWED_PATHS": p,
+                        "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
+            option = st.get_option
+            address = ["0.0.0.0"]
+            with patch.dict(os.environ, settings), patch("streamlit.get_option",
+                    side_effect=lambda key: address[0] if key == "server.address" else option(key)):
+                app = self.submit_repo_review()
+                app.button(key="studio_order_draft").click().run()
+                self.assertFalse(any(x.value == "Maya coding handoff" for x in app.subheader))
+                address[0] = "127.0.0.1"
+                app.button(key="studio_refresh_status").click().run()
+                next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
+                request = app.session_state["studio_maya_build"]["request"]
+                self.assertEqual(request["recipient"], "maya")
+                self.assertEqual(request["context"]["authority"]["allow_paths"], [p])
+                self.assertNotIn(str(repo), json.dumps(request))
+                diff = f"diff --git a/{p} b/{p}\nnew file mode 100644\n--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+LOCAL_MAYA_TEST = True\n"
+                response = make_response(request, diff)
+                def submit(pin):
+                    next(w for w in app.text_area if w.label == "Maya response JSON").set_value(json.dumps(response))
+                    next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").set_value(pin)
+                    next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+                    self.assertFalse(app.exception)
+
+                submit("0" * 64)
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                self.assertTrue(any("Maya response rejected" in x.value for x in app.warning))
+                submit(fingerprint(response))
+                result = app.session_state["studio_maya_build"]["result"]
+                self.assertEqual(result["team"]["steps"][-1]["skill"], "build.maya-local-bridge@1")
+                self.assertFalse(result["review_record"]["receipt"]["release_authorized"])
+                self.assertTrue(any("LOCAL_MAYA_TEST" in x.value for x in app.code))
+                self.assertTrue(any("Tests have not run" in x.value for x in app.caption))
+                submit(fingerprint(response))
+                self.assertTrue(app.session_state["studio_maya_build"]["result"]["reused"])
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+
     def test_repo_order_from_real_workbench_integrates_with_existing_builder_contract(self):
         with TemporaryDirectory() as directory:
             repo = Path(directory)

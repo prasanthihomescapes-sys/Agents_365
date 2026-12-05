@@ -209,3 +209,12 @@ the patch through scoped Builder staging and specialist checks. QA remains separ
 Use `--help` on the two commands for their exact arguments. This is a file-based bridge, not
 an API that calls ChatGPT automatically. No provider credentials or paid calls are needed.
 The CI rehearsal verifies the recorded Maya-authored patch bytes without another inference call.
+
+From the localhost workbench, configure the repository and exact file scope, submit a project
+brief, then click **Draft repository work order**. Review the work order and Builder scope and
+click **Approve scope and create Maya request**. Download the request and hand it to Maya.
+Paste the returned JSON and separately reviewed SHA-256 into the form, then click
+**Stage approved Maya response**. The workbench rechecks expiry and scope, screens and
+previews the candidate, and keeps Independent QA and release approval separate. No shell
+command or automatic upload to Maya is required in this workbench flow. An already configured
+offline replay takes precedence; disable it to use the Maya handoff.

@@ -13,7 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, REVISION_VERSION, VERSION, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
+from core import fingerprint
 from studio_build_brief import build_brief
+from studio_builder_handoff import prepare_builder
+from studio_maya_bridge import MAX_WIRE, make_request, stage_response
+from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
 from studio_replay_workbench import execute_replay, verified_replay
@@ -164,8 +168,8 @@ def render_replay(packet, handoff):
     digest = os.environ.get("AGENTS365_STUDIO_APPROVED_REPLAY_SHA256")
     saved_key = "studio_offline_replay_result"
     if not path and not digest:
-        st.session_state.pop(saved_key, None)
-        st.session_state.pop("studio_qa_result", None)
+        if st.session_state.pop(saved_key, None) is not None:
+            st.session_state.pop("studio_qa_result", None)
         return False
     st.subheader(BUILD_SECTION)
     if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
@@ -454,6 +458,101 @@ def render_repository_order(packet, handoff):
     st.code(order["work_order_sha256"], language=None)
     st.download_button("Download draft work order", json.dumps(order, indent=2),
                        file_name="agents365-work-order.json", mime="application/json")
+    return scope, order
+
+
+def render_maya_handoff(packet, repository):
+    """Use the same approved local request/response protocol as the CLI."""
+    state_key = "studio_maya_build"
+    if not repository or st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
+        if st.session_state.pop(state_key, None) is not None:
+            st.session_state.pop("studio_qa_result", None)
+        return False
+    (repo, paths), order = repository
+    work_order, order_pin = order["work_order"], order["work_order_sha256"]
+    saved = st.session_state.get(state_key)
+    if saved and saved["order_pin"] != order_pin:
+        st.session_state.pop(state_key, None)
+        st.session_state.pop("studio_qa_result", None)
+        saved = None
+    st.subheader("Maya coding handoff")
+    st.caption("Local files only. Studio will not contact Maya, upload code, or call a model.")
+    try:
+        child = prepare_builder(Path(repo), packet, work_order, order_pin, list(paths))
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        st.session_state.pop(state_key, None)
+        st.session_state.pop("studio_qa_result", None)
+        st.warning("The Maya handoff could not verify the current work order.")
+        return True
+    child_pin = child["contract_sha256"]
+    st.caption("Review the repository and file scope above before creating the request.")
+    with st.expander("Review exact Builder scope"):
+        st.json(child["contract"]["context"]["authority"])
+        st.code(child_pin, language=None)
+    if st.button("Approve scope and create Maya request", key="studio_make_maya_" + order_pin, disabled=bool(saved)):
+        try:
+            request = make_request(Path(repo), packet, order, child, order_pin, child_pin)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            st.warning("The scope or approval changed. No Maya request created.")
+            return True
+        st.session_state[state_key] = saved = {"order_pin": order_pin, "child_pin": child_pin,
+                                               "request": request}
+    if not saved:
+        return True
+    if saved["child_pin"] != child_pin:
+        st.session_state.pop(state_key, None)
+        st.session_state.pop("studio_qa_result", None)
+        st.warning("Builder scope changed. Create a fresh Maya request.")
+        return True
+    request = saved["request"]
+    st.code(fingerprint(request), language=None)
+    st.download_button("Download Maya request", json.dumps(request, indent=2),
+                       file_name="agents365-maya-request.json", mime="application/json", on_click="ignore")
+    st.caption("Give the request to Maya. Paste back the response and its separately reviewed digest.")
+    ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
+             "order_envelope": order, "contract_pin": child_pin}
+    with st.form("studio_maya_response_" + order_pin, clear_on_submit=True):
+        wire = st.text_area("Maya response JSON", max_chars=MAX_WIRE)
+        response_pin = st.text_input("Approved Maya response SHA-256", max_chars=64)
+        stage = st.form_submit_button("Stage approved Maya response")
+    if stage:
+        try:
+            if not 0 < len(wire.encode("utf-8")) <= MAX_WIRE:
+                raise ValueError("Maya response exceeds the maximum size.")
+            response = json.loads(wire, object_pairs_hook=object_pairs, parse_constant=reject_constant)
+            result = stage_response(Path(repo), ready["jobs"], packet, order, child, order_pin, child_pin,
+                                    request, response, response_pin,
+                                    langgraph=st.session_state.get("studio_run_engine") == "LangGraph")
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError, AttributeError):
+            st.warning("Maya response rejected. Check the reviewed digest, exact request, and current file scope.")
+        else:
+            saved = {**saved, "result": result}
+            st.session_state[state_key] = saved
+            st.success("Reused the same Maya candidate." if result["reused"] else "Maya patch staged for review.")
+    result = saved.get("result")
+    if not result:
+        return True
+    record = result["review_record"]
+    try:
+        view = inspect_record(record, packet)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        st.session_state.pop(state_key, None)
+        st.session_state.pop("studio_qa_result", None)
+        st.warning("The Maya candidate changed or expired. Preview withheld.")
+        return True
+    quality = result["quality"]
+    screened = (quality and quality["candidate_sha256"] == view["candidate_sha256"]
+                and quality["builder_receipt_sha256"] == record["receipt_sha256"]
+                and any(row["role"] == "security" and row["status"] == "passed" for row in quality["checks"]))
+    st.subheader("Staged Maya candidate")
+    show_candidate(view, reveal_patch=bool(screened))
+    if render_candidate_quality(quality, record, view):
+        render_independent_qa(record, packet, result)
+    else:
+        st.session_state.pop("studio_qa_result", None)
+    render_revision_evidence(ready, record, packet)
+    render_review_feedback(ready, record, packet)
+    return True
 
 
 graph_mode = st.checkbox("Use LangGraph role routing", help="Uses the same evidence and approval rules.")
@@ -471,7 +570,7 @@ with st.form("engineering_brief"):
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 def clear_review():
     for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job",
-                "studio_revision_parent", "studio_qa_result"):
+                "studio_revision_parent", "studio_qa_result", "studio_maya_build"):
         st.session_state.pop(key, None)
 
 
@@ -571,12 +670,13 @@ if handoff:
         st.caption("Share this snapshot with a reviewer. It does not record or grant approval.")
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),
                            file_name="agents365-decision-summary.txt", mime="text/plain")
-        render_repository_order(packet, handoff)
-        if not render_replay(packet, handoff):
+        repository = render_repository_order(packet, handoff)
+        if not render_replay(packet, handoff) and not render_maya_handoff(packet, repository):
             render_candidate_preview(packet, handoff)
 else:
     st.session_state.pop("studio_offline_replay_result", None)
     st.session_state.pop("studio_repository_order", None)
+    st.session_state.pop("studio_maya_build", None)
     st.session_state.pop("studio_qa_result", None)
     with st.expander("Engineering team"):
         for label in CATALOG.values():
