@@ -2,6 +2,7 @@
 import argparse
 import hmac
 import json
+from itertools import islice
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,10 +22,18 @@ from studio_work_order_ui import repository_order
 SETTING = "AGENTS365_STUDIO_MAYA_OUTBOX"
 VERSION = "studio-maya-outbox-v1"
 RESUME_VERSION = "studio-maya-resume-v1"
+QUEUE_DIRECTORY = "studio-work-queue"
+QUEUE_LIMIT = 100
+
+
+def check_private_directory(fd):
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("The outbox must be owned by the Studio user with mode 0700.")
 
 
 @contextmanager
-def private_directory(root, repo):
+def private_directory(root, repo, *, queue=False, create=False):
     path = Path(root)
     if not path.is_absolute() or not hasattr(os, "O_NOFOLLOW"):
         raise ValueError("Configure an absolute private local outbox.")
@@ -32,10 +41,22 @@ def private_directory(root, repo):
         raise ValueError("The outbox must stay outside the source checkout.")
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        info = os.fstat(fd)
-        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise ValueError("The outbox must be owned by the Studio user with mode 0700.")
-        yield fd
+        check_private_directory(fd)
+        if not queue:
+            yield fd
+            return
+        if create:
+            try:
+                os.mkdir(QUEUE_DIRECTORY, mode=0o700, dir_fd=fd)
+                os.fsync(fd)
+            except FileExistsError:
+                pass
+        child = os.open(QUEUE_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            check_private_directory(child)
+            yield child
+        finally:
+            os.close(child)
     finally:
         os.close(fd)
 
@@ -53,11 +74,11 @@ def exact_record(packet, handoff, scope, order):
     return {"version": VERSION, "order": order, "request": request}
 
 
-def write_record(root, repo, name, record, *, immutable=False):
+def write_record(root, repo, name, record, *, immutable=False, queue=False):
     data = json.dumps(record, ensure_ascii=False).encode("utf-8")
     if len(data) > MAX_WIRE:
         raise ValueError("The request exceeds its size bound.")
-    with private_directory(root, repo) as directory:
+    with private_directory(root, repo, queue=queue, create=queue) as directory:
         temporary = "." + secrets.token_hex(16)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=directory)
@@ -79,8 +100,8 @@ def write_record(root, repo, name, record, *, immutable=False):
                 pass
 
 
-def read_record(root, repo, name):
-    with private_directory(root, repo) as directory:
+def read_record(root, repo, name, *, queue=False):
+    with private_directory(root, repo, queue=queue) as directory:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                      dir_fd=directory)
         with os.fdopen(fd, "rb") as source:
@@ -141,23 +162,81 @@ def save_resume(root, packet, handoff, scope, order):
     record = exact_record(packet, handoff, scope, order)
     ticket = {"version": RESUME_VERSION, "scope_sha256": fingerprint(scope),
               "brief": brief, "record": record}
-    write_record(root, scope[0], resume_name(fingerprint(record["request"])), ticket)
+    sealed = {"ticket": ticket, "ticket_sha256": fingerprint(ticket)}
+    store_immutable(root, scope[0], resume_name(fingerprint(record["request"])), sealed, queue=True)
     return record
 
 
-def read_resume(root, scope, pin):
-    """Find only the operator-named ticket; do not reinstate its authority here."""
-    ticket = read_record(root, scope[0], resume_name(pin))
-    if (not isinstance(ticket, dict) or set(ticket) != {"version", "scope_sha256", "brief", "record"}
-            or ticket["version"] != RESUME_VERSION or ticket["scope_sha256"] != fingerprint(scope)
+def check_resume(ticket, pin):
+    if (not isinstance(ticket, dict)
+            or set(ticket) != {"version", "scope_sha256", "brief", "record"}
+            or ticket["version"] != RESUME_VERSION or not is_digest(ticket["scope_sha256"])
             or fingerprint(ticket["record"]["request"]) != pin):
         raise ValueError("Saved ticket does not match the requested scope.")
     work = ticket["record"]["order"]["work_order"]
-    now = int(time.time())
-    if not work["created_at"] <= now < work["expires_at"]:
-        raise ValueError("Saved request has expired.")
+    created, expires = work["created_at"], work["expires_at"]
+    if (type(created) is not int or type(expires) is not int
+            or not 0 <= created < expires <= 253402300799
+            or ticket["record"]["request"]["context"]["authority"]["expires_at"] != expires):
+        raise ValueError("Saved request has invalid timing evidence.")
     plain_brief(ticket["brief"])
+    return created, expires
+
+
+def queue_ticket(root, repo, pin):
+    sealed = read_record(root, repo, resume_name(pin), queue=True)
+    ticket = sealed["ticket"]
+    if set(sealed) != {"ticket", "ticket_sha256"} or sealed["ticket_sha256"] != fingerprint(ticket):
+        raise ValueError("Saved queue entry does not match its checksum.")
     return ticket
+
+
+def read_resume(root, scope, pin):
+    """Read one selected request; do not reinstate its authority here."""
+    try:
+        ticket = queue_ticket(root, scope[0], pin)
+    except FileNotFoundError:
+        ticket = read_record(root, scope[0], resume_name(pin))
+    created, expires = check_resume(ticket, pin)
+    if ticket["scope_sha256"] != fingerprint(scope):
+        raise ValueError("Saved ticket does not match the requested scope.")
+    if not created <= time.time() < expires:
+        raise ValueError("Saved request is expired or not yet active.")
+    return ticket
+
+
+def list_work_queue(root, scope):
+    """Return only explicitly queued metadata for this checkout and allowed paths."""
+    entries = []
+    invalid = 0
+    with private_directory(root, scope[0]):
+        try:
+            with private_directory(root, scope[0], queue=True) as fd, os.scandir(fd) as files:
+                names = [item.name for item in islice(files, QUEUE_LIMIT + 1)]
+        except FileNotFoundError:
+            names = []
+    if len(names) > QUEUE_LIMIT:
+        raise ValueError("The saved work queue is over its listing limit.")
+    now = time.time()
+    scope_pin = fingerprint(scope)
+    for name in names:
+        if name.startswith("."):  # Ignore unpublished atomic-write temporaries.
+            continue
+        pin = name[7:-5]
+        try:
+            if resume_name(pin) != name:
+                raise ValueError("Unexpected queue entry.")
+            ticket = queue_ticket(root, scope[0], pin)
+            if ticket["scope_sha256"] != scope_pin:
+                continue
+            created, expires = check_resume(ticket, pin)
+            entries.append({"request_sha256": pin, "title": ticket["brief"]["name"],
+                            "created_at": created, "expires_at": expires,
+                            "status": "expired" if now >= expires else
+                                      "not_yet_active" if now < created else "saved"})
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            invalid += 1
+    return sorted(entries, key=lambda entry: (entry["created_at"], entry["request_sha256"])), invalid
 
 
 def verify_resume(ticket, packet, handoff, scope, pin):
@@ -200,11 +279,11 @@ def require_live_request(repo, request, request_pin):
         raise ValueError("The request must reference the unchanged source checkout.")
 
 
-def store_immutable(root, repo, name, document):
+def store_immutable(root, repo, name, document, *, queue=False):
     try:
-        write_record(root, repo, name, document, immutable=True)
+        write_record(root, repo, name, document, immutable=True, queue=queue)
     except FileExistsError:
-        if read_record(root, repo, name) != document:
+        if read_record(root, repo, name, queue=queue) != document:
             raise ValueError("Saved handoff does not match its original content.") from None
         return True
     return False

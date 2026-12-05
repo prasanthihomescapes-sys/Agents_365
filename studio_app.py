@@ -18,7 +18,7 @@ from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
 from studio_maya_inbox import (
-    SETTING as MAYA_OUTBOX, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
+    SETTING as MAYA_OUTBOX, list_work_queue, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
     save_resume, verify_resume,
 )
 from studio_maya_local_worker import recover_literal_worker, run_literal_worker
@@ -571,9 +571,9 @@ def render_maya_handoff(packet, repository, handoff):
         st.code(child_pin, language=None)
     outbox = local_maya_outbox()
     direct = bool(outbox and not saved and not packet["request"].get("revision_source") and st.checkbox(
-        "Save the non-sensitive brief for direct resume",
+        "Save the non-sensitive brief to the local work queue",
         key="studio_save_resume_" + order_pin,
-        help="Store this brief in the private local outbox. Resume with the exact Maya request SHA-256.",
+        help="Save this brief in the private outbox for manual resume. This does not start a worker.",
     ))
     if st.button("Approve scope and create Maya request", key="studio_make_maya_" + order_pin, disabled=bool(saved)):
         try:
@@ -709,14 +709,36 @@ if submitted or fixture:
 
 if outbox := local_maya_outbox():
     with st.expander("Resume approved Maya work without retyping"):
+        available = {}
+        try:
+            queue_scope = configured_scope(os.environ)
+            if queue_scope is not None:
+                entries, invalid = list_work_queue(outbox, queue_scope)
+                for entry in entries:
+                    pin = entry["request_sha256"]
+                    if entry["status"] == "saved":
+                        available[pin] = entry
+                    else:
+                        st.caption(f"{pin[:12]}: {entry['status'].replace('_', ' ')}")
+                if invalid:
+                    st.warning(f"{invalid} saved queue record(s) could not be verified.")
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            st.warning("Local work queue unavailable. You can still try an exact saved digest.")
         with st.form("studio_direct_resume", clear_on_submit=True):
+            queued_pin = st.selectbox(
+                "Saved local work queue", options=list(available), index=None,
+                format_func=lambda pin: f"{available[pin]['title']} · {pin[:12]} · expires "
+                f"{datetime.fromtimestamp(available[pin]['expires_at'], tz=timezone.utc):%Y-%m-%d %H:%M:%S} UTC",
+                disabled=not available,
+            )
             resume_pin = st.text_input("Saved Maya request SHA-256", max_chars=64)
             resume = st.form_submit_button("Resume by request SHA-256")
     if resume:
         try:
             scope = configured_scope(os.environ)
-            if scope is None:
-                raise ValueError("Repository scope is not configured.")
+            if scope is None or (queued_pin and resume_pin):
+                raise ValueError("Choose a queued request or enter its exact digest, not both.")
+            resume_pin = queued_pin or resume_pin
             ticket = read_resume(outbox, scope, resume_pin)
             if not submit_planning(ticket["brief"]):
                 raise ValueError("Could not reproduce the planning evidence.")

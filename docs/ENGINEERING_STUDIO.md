@@ -231,13 +231,18 @@ reviewed digest. Files are not sent anywhere. Old request files are not automati
 deleted; remove them from your private outbox when no longer needed.
 
 
-To resume without recreating the brief, opt in to **Save the non-sensitive brief for direct
-resume** before approving a new original project request. Keep the displayed request SHA-256.
-In a new localhost session, open **Resume approved Maya work without retyping**, enter that
-digest, and select **Resume by request SHA-256**. Studio rebuilds the review and rechecks the
-unchanged checkout, exact file scope and original expiry. This does not approve a response,
-restore a previous QA result, or extend an order. Direct resume stores the brief only when
-selected; legacy saved requests and revision briefs keep their existing resume path.
+To keep several original project requests available after a restart, opt in to **Save the
+non-sensitive brief to the local work queue** before approving each one. In a fresh localhost
+session, open **Resume approved Maya work without retyping**, choose a saved request or enter
+its exact SHA-256, and select **Resume by request SHA-256**. The queue shows only saved request
+titles, IDs and deadlines, in creation order, for the configured repository and allowed paths.
+Expired or invalid entries are reported; they cannot authorize work. If the dedicated queue
+directory exceeds 100 records, use exact digests until old entries have been removed.
+
+Selecting an entry does not start a worker. On explicit resume Studio rebuilds the review and
+rechecks the unchanged checkout, exact file scope and original expiry. This does not approve a
+response, restore QA, or extend an order. Previous direct-resume files still work by exact
+digest; other legacy requests and revision briefs keep their existing resume path.
 
 For an operator and coding tool sharing the same private local outbox, the tool can deposit the
 returned response without opening the Studio UI:

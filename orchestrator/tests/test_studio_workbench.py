@@ -258,10 +258,10 @@ class StudioWorkbenchTests(unittest.TestCase):
         self.assertEqual(calls[0].kwargs["mime"], "text/plain")
         return calls[0].args[1]
 
-    def submit_repo_review(self):
+    def submit_repo_review(self, name="Reconcile Studio scope"):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
         app.checkbox[0].check()
-        app.text_input[0].set_value("Reconcile Studio scope")
+        app.text_input[0].set_value(name)
         app.text_area[0].set_value("Resolve the checkout and hand off a bounded Studio work order.")
         app.text_area[1].set_value("Stay inside the configured repository and file scope.")
         app.button[0].click().run()
@@ -372,6 +372,8 @@ class StudioWorkbenchTests(unittest.TestCase):
 
     def test_direct_maya_resume_rebuilds_exact_approval_without_retyping(self):
         from studio_maya_bridge import make_response
+        from studio_maya_inbox import QUEUE_DIRECTORY, list_work_queue
+        from studio_work_order_ui import configured_scope
 
         with TemporaryDirectory() as directory:
             repo, outbox = Path(directory) / "source", Path(directory) / "outbox"
@@ -390,17 +392,34 @@ class StudioWorkbenchTests(unittest.TestCase):
                     side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
                 initial = self.submit_repo_review()
                 initial.button(key="studio_order_draft").click().run()
-                toggle = next(w for w in initial.checkbox if w.label == "Save the non-sensitive brief for direct resume")
+                toggle = next(w for w in initial.checkbox if w.label == "Save the non-sensitive brief to the local work queue")
                 self.assertFalse(toggle.value)
                 toggle.check()
                 next(b for b in initial.button if b.label == "Approve scope and create Maya request").click().run()
                 original = initial.session_state["studio_maya_build"]["request"]
                 pin = fingerprint(original)
-                [stored] = list(outbox.iterdir())
+                queue = outbox / QUEUE_DIRECTORY
+                [stored] = list(queue.iterdir())
+                self.assertEqual(queue.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(stored.name, f"resume-{pin}.json")
                 self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
                 raw = stored.read_bytes()
+                second = self.submit_repo_review("Review a second Studio ticket")
+                second.button(key="studio_order_draft").click().run()
+                next(w for w in second.checkbox if w.label == toggle.label).check()
+                next(b for b in second.button if b.label == "Approve scope and create Maya request").click().run()
+                second_pin = fingerprint(second.session_state["studio_maya_build"]["request"])
+                self.assertNotEqual(pin, second_pin)
+                scope = configured_scope(os.environ)
+                entries, invalid = list_work_queue(outbox, scope)
+                self.assertEqual({e["request_sha256"] for e in entries}, {pin, second_pin})
+                self.assertEqual(invalid, 0)
+                self.assertEqual(list_work_queue(outbox, (scope[0], ("README.md",))), ([], 0))
+                self.assertTrue(all(set(e) == {"request_sha256", "title", "created_at", "expires_at", "status"}
+                                    for e in entries))
                 app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                self.assertNotIn("studio_maya_build", app.session_state)
+                self.assertFalse(any(x.label == "Stage approved Maya response" for x in app.button))
 
                 def resume(digest):
                     next(x for x in app.text_input if x.label == "Saved Maya request SHA-256").set_value(digest)
@@ -413,16 +432,31 @@ class StudioWorkbenchTests(unittest.TestCase):
                 resume("0" * 64)
                 assert_blocked()
                 altered = json.loads(raw)
-                altered["brief"]["name"] = "A different title"
+                altered["ticket"]["brief"]["name"] = "A different title"
                 stored.write_text(json.dumps(altered))
                 resume(pin)
                 assert_blocked()
+                self.assertTrue(any("queue record(s) could not be verified" in w.value for w in app.warning))
                 stored.write_bytes(raw)
                 with patch("studio_maya_inbox.time.time", return_value=original["context"]["authority"]["expires_at"]):
                     resume(pin)
                     assert_blocked()
+                    self.assertTrue(any(f"{pin[:12]}: expired" == w.value for w in app.caption))
 
+                # A previously saved, unindexed direct-resume file still works by exact digest.
+                legacy = outbox / stored.name
+                legacy.write_text(json.dumps(json.loads(raw)["ticket"]))
+                legacy.chmod(0o600)
+                stored.unlink()
                 resume(pin)
+                self.assertEqual(app.session_state["studio_maya_build"]["request"], original)
+                legacy.unlink()
+                stored.write_bytes(raw)
+                stored.chmod(0o600)
+                app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                next(w for w in app.selectbox if w.label == "Saved local work queue").set_value(pin)
+                next(b for b in app.button if b.label == "Resume by request SHA-256").click().run()
+                self.assertFalse(app.exception)
                 self.assertTrue(any("Saved Maya request resumed" in x.value for x in app.success))
                 self.assertEqual(app.session_state["studio_maya_build"]["request"], original)
                 self.assertTrue(any(x.label == "Approved Maya response SHA-256" for x in app.text_input))
@@ -530,7 +564,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                     side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
                 app = self.submit_repo_review()
                 app.button(key="studio_order_draft").click().run()
-                next(w for w in app.checkbox if w.label == "Save the non-sensitive brief for direct resume").check()
+                next(w for w in app.checkbox if w.label == "Save the non-sensitive brief to the local work queue").check()
                 next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
                 request = app.session_state["studio_maya_build"]["request"]
                 request_pin = fingerprint(request)
