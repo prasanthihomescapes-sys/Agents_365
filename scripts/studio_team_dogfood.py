@@ -265,25 +265,76 @@ def check_file_workbench(app_file, source, outbox, response, candidate_digest):
         need(app.session_state["studio_maya_build"]["result"]["reused"], "Paste fallback did not replay.")
 
 
-def prove_maya_file(root, source, plan_root, image_id, *, candidate_only):
+MAYA_EXPIRY_BASE = "e2a06179a3fd36b000417041a6a673552c01167e"
+MAYA_EXPIRY_TREE = "73fe676a45a2bc4a963abc101922b7a004e456b2"
+MAYA_EXPIRY_PATCH = "dc82ca8964cc5198e446b65a98c4c9e014a2aa06e2e342312c9387e3455c21ed"
+MAYA_EXPIRY_CANDIDATE = "677168cc8acd159fc17723e6abe127db310f95f2f534c5abf46a25246b7530fb"
+MAYA_EXPIRY_BRIEF = (
+    "Show the exact Maya request expiry", "Maintenance",
+    "Show the expiry time next to the approved coding request to reduce wasted work on stale requests.",
+    "Show the original scoped deadline in UTC.\nDo not change expiry, authorized files, or release controls.",
+    "Only studio_app.py. No network or release.",
+)
+
+
+def check_expiry_workbench(app_file, source, outbox):
+    import os
+    from datetime import datetime, timezone
+    from unittest.mock import patch as override
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    settings = {"AGENTS365_STUDIO_REPOSITORY": str(source), "AGENTS365_STUDIO_ALLOWED_PATHS": APP,
+                "AGENTS365_STUDIO_MAYA_OUTBOX": str(outbox), "AGENTS365_STUDIO_HOME": "",
+                "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
+    option = st.get_option
+    with override.dict(os.environ, settings), override("streamlit.get_option",
+            side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
+        app = AppTest.from_file(str(app_file), default_timeout=45).run()
+        app.checkbox[0].check()
+        title, kind, goal, criteria, limits = MAYA_EXPIRY_BRIEF
+        app.text_input[0].set_value(title)
+        app.selectbox[0].select(kind)
+        app.text_area[0].set_value(goal)
+        app.text_area[1].set_value(criteria)
+        app.text_input[1].set_value(limits)
+        app.button[0].click().run()
+        app.button(key="studio_order_draft").click().run()
+        next(b for b in app.button if b.label == "Approve scope and create Maya request").click().run()
+        need(not app.exception, "Expiry candidate UI did not create a request.")
+        request = app.session_state["studio_maya_build"]["request"]
+        deadline = datetime.fromtimestamp(request["context"]["authority"]["expires_at"], tz=timezone.utc)
+        need(any(w.value == f"Approved request expires {deadline:%Y-%m-%d %H:%M:%S} UTC"
+                 for w in app.caption), "UI did not display the exact approved deadline.")
+        need("result" not in app.session_state["studio_maya_build"], "Showing expiry affected staging.")
+
+
+def prove_maya_file(root, source, plan_root, image_id, *, candidate_only, expiry=False):
     """Reissue a scoped test order and prove the exact prior Maya-authored bytes."""
-    from studio_maya_inbox import load_outbox, save_outbox
+    from studio_maya_inbox import (
+        load_outbox, publish_pickup, queue_response, read_pickup, read_queued_response, save_outbox,
+    )
     from studio_work_order_ui import repository_order
 
-    pinned = root / "maya-file-source"
+    base, tree, patch_pin, expected_candidate, brief, name = (
+        (MAYA_EXPIRY_BASE, MAYA_EXPIRY_TREE, MAYA_EXPIRY_PATCH, MAYA_EXPIRY_CANDIDATE,
+         MAYA_EXPIRY_BRIEF, "studio-maya-request-expiry") if expiry else
+        (MAYA_FILE_BASE, MAYA_FILE_TREE, MAYA_FILE_PATCH, MAYA_FILE_CANDIDATE,
+         MAYA_FILE_BRIEF, "studio-maya-response-file"))
+    pinned = root / (name + "-source")
     git(source, "clone", "--quiet", "--local", "--no-hardlinks", str(source), str(pinned))
-    git(pinned, "checkout", "--quiet", "--detach", MAYA_FILE_BASE)
+    git(pinned, "checkout", "--quiet", "--detach", base)
     git(pinned, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
-    need(git(pinned, "rev-parse", "HEAD^{tree}").decode().strip() == MAYA_FILE_TREE,
+    need(git(pinned, "rev-parse", "HEAD^{tree}").decode().strip() == tree,
          "Maya file proof source tree changed.")
-    encoded = (ROOT / "scripts/fixtures/studio-maya-response-file.patch.b64").read_bytes()
+    encoded = (ROOT / "scripts" / "fixtures" / (name + ".patch.b64")).read_bytes()
     patch = b64decode(b"".join(encoded.splitlines()), validate=True)
-    need(sha256(patch).hexdigest() == MAYA_FILE_PATCH, "Original Maya file patch bytes changed.")
-    packet = run_studio(plan_root, normalize(*MAYA_FILE_BRIEF), langgraph=True)
+    need(sha256(patch).hexdigest() == patch_pin, "Original Maya file patch bytes changed.")
+    packet = run_studio(plan_root, normalize(*brief), langgraph=True)
     handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
     scope = (str(pinned), (APP,))
     order = repository_order(packet, handoff, scope)
-    outbox = root / "maya-file-outbox"
+    outbox = root / (name + "-outbox")
     outbox.mkdir(mode=0o700)
     saved = save_outbox(outbox, packet, handoff, scope, order)
     need(load_outbox(outbox, packet, handoff, scope) == saved, "Durable order did not reconcile.")
@@ -291,24 +342,36 @@ def prove_maya_file(root, source, plan_root, image_id, *, candidate_only):
     child = prepare_builder(pinned, packet, order["work_order"], order_pin, [APP])
     request = saved["request"]
     response = make_response(request, patch.decode("utf-8"))
+    if expiry:
+        request_pin = fingerprint(request)
+        need(not publish_pickup(outbox, pinned, packet, order, child, order_pin,
+                                child["contract_sha256"], request), "Fresh pickup was not published.")
+        need(read_pickup(outbox, pinned, request_pin) == request, "Exact pickup did not reconcile.")
+        deposited = queue_response(outbox, pinned, request, request_pin, response)
+        need(not deposited["staging_authorized"] and not deposited["release_authorized"],
+             "Local deposit conferred authority.")
+        response = read_queued_response(outbox, pinned, request, fingerprint(response))
     args = (pinned, root / "jobs", packet, order, child, order_pin, child["contract_sha256"], request, response)
     staged = stage_response(*args, fingerprint(response))
     repeat = stage_response(*args, fingerprint(response), langgraph=False)
     record = staged["review_record"]
     candidate_digest = record["receipt"]["candidate_sha256"]
     need(staged["team"]["steps"][-1]["skill"] == MAYA_SKILL
-         and candidate_digest == MAYA_FILE_CANDIDATE and record["receipt"]["patch_sha256"] == MAYA_FILE_PATCH
+         and candidate_digest == expected_candidate and record["receipt"]["patch_sha256"] == patch_pin
          and repeat["reused"] and repeat["review_record"] == record
          and not staged["quality"]["blocks_qa"] and not git(pinned, "status", "--porcelain"),
          "File-import candidate did not match Maya's original or replay.")
-    check_file_workbench(Path(record["candidate_path"]) / APP, pinned, outbox, response, candidate_digest)
+    if expiry:
+        check_expiry_workbench(Path(record["candidate_path"]) / APP, pinned, outbox)
+    else:
+        check_file_workbench(Path(record["candidate_path"]) / APP, pinned, outbox, response, candidate_digest)
     observed = {r["role"]: {"skill": r["skill"], "output_sha256": r["output_sha256"]}
                 for r in staged["team"]["steps"]}
     observed.update({r["role"]: {"skill": r["skill"], "output_sha256": fingerprint(r)}
                      for r in staged["quality"]["checks"]})
-    report = {"status": "qa_not_run", "observed_roles": observed, "base_commit": MAYA_FILE_BASE,
+    report = {"status": "qa_not_run", "observed_roles": observed, "base_commit": base,
               "request_sha256": fingerprint(request), "response_sha256": fingerprint(response),
-              "candidate_sha256": candidate_digest, "patch_sha256": MAYA_FILE_PATCH, "provider_called": False,
+              "candidate_sha256": candidate_digest, "patch_sha256": patch_pin, "provider_called": False,
               "release_authorized": False, "file_workbench_checked": True}
     if candidate_only:
         return report
@@ -336,6 +399,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
     local_authoring = prove_local_authoring(root, source, plan_root, image_id, candidate_only=candidate_only)
     maya_handoff = prove_maya_handoff(root, source, plan_root, image_id, candidate_only=candidate_only)
     maya_file = prove_maya_file(root, source, plan_root, image_id, candidate_only=candidate_only)
+    maya_expiry = prove_maya_file(root, source, plan_root, image_id, candidate_only=candidate_only, expiry=True)
     fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
     initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
     ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
@@ -376,7 +440,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
               "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
               "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False,
               "local_authoring": local_authoring, "maya_handoff": maya_handoff,
-              "maya_file_import": maya_file}
+              "maya_file_import": maya_file, "maya_request_expiry": maya_expiry}
     if candidate_only:
         return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
 
@@ -431,6 +495,11 @@ def main():
           maya_file["candidate_sha256"], maya_file["patch_sha256"])
     if maya_file.get("isolated_qa"):
         print("Maya file QA snapshot:", maya_file["isolated_qa"]["snapshot_sha256"])
+    expiry = result["maya_request_expiry"]
+    print(f"Maya expiry proof: {len(expiry['observed_roles'])}/15 observed ({expiry['status']})",
+          expiry["candidate_sha256"], expiry["patch_sha256"])
+    if expiry.get("isolated_qa"):
+        print("Maya expiry QA snapshot:", expiry["isolated_qa"]["snapshot_sha256"])
     print("Maya bridge result:", result["maya_handoff"]["status"], result["maya_handoff"]["patch_sha256"])
     if result["maya_handoff"].get("isolated_qa"):
         print("Maya bridge QA snapshot:", result["maya_handoff"]["isolated_qa"]["snapshot_sha256"])
