@@ -254,3 +254,18 @@ the response, select **Use response from private outbox**, enter the approved re
 and click **Stage approved Maya response**. Do not also upload or paste a response. The Studio
 reads just that exact file and rechecks the request and response before staging. Keep the outbox
 private: deposited responses contain patch bytes. Remove old files when no longer needed.
+
+To avoid sending a request file to a coding tool on the same local computer, click
+**Publish approved Maya request to local outbox** after approving the request. Supply the
+tool with the displayed request SHA-256:
+
+```sh
+python orchestrator/studio_maya_inbox.py --repo /path/to/Agents_365 \
+  --outbox /absolute/private/outbox --request-sha256 REQUEST_SHA256 --fetch-request
+```
+
+Only the selected, current Builder request is printed. No private review, full brief, or
+repository source is exported, and nothing scans the outbox or starts a worker. For the
+response deposit command above, omit `--request` when using this published request.
+Deleting the selected pickup file stops subsequent retrieval; response approval and expiry
+remain separate. The original download and response upload/paste paths still work.

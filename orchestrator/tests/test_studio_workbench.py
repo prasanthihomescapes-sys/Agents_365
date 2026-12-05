@@ -432,12 +432,34 @@ class StudioWorkbenchTests(unittest.TestCase):
                 request_file.write_text(json.dumps(original))
                 response_file.write_text(json.dumps(response))
                 cli = [sys.executable, str(ROOT / "orchestrator/studio_maya_inbox.py"),
-                       "--repo", str(repo), "--outbox", str(outbox), "--request", str(request_file),
-                       "--response", str(response_file), "--request-sha256"]
-                def deposit(request_pin):
-                    return subprocess.run([*cli, request_pin], text=True, capture_output=True, timeout=15)
-                self.assertNotEqual(deposit("0" * 64).returncode, 0)
+                       "--repo", str(repo), "--outbox", str(outbox)]
+                def invoke(request_pin, *args):
+                    return subprocess.run([*cli, "--request-sha256", request_pin, *args],
+                                          text=True, capture_output=True, timeout=15)
+                def deposit(request_pin, *, legacy=False):
+                    request_opts = ["--request", str(request_file)] if legacy else []
+                    return invoke(request_pin, *request_opts, "--response", str(response_file))
+
+                self.assertNotEqual(invoke(pin, "--fetch-request").returncode, 0)
+                self.assertNotEqual(deposit(pin).returncode, 0)
                 self.assertEqual(len(list(outbox.iterdir())), 1)
+                publish = lambda: next(b for b in app.button
+                    if b.label == "Publish approved Maya request to local outbox").click().run()
+                publish()
+                self.assertTrue(any("ready for local pickup" in w.value for w in app.success))
+                pickup = outbox / f"pickup-{pin}.json"
+                self.assertEqual(pickup.stat().st_mode & 0o777, 0o600)
+                inode = pickup.stat().st_ino
+                publish()
+                self.assertEqual(inode, pickup.stat().st_ino)
+                self.assertNotEqual(invoke("0" * 64, "--fetch-request").returncode, 0)
+                fetched = invoke(pin, "--fetch-request")
+                self.assertEqual(fetched.returncode, 0, fetched.stderr)
+                self.assertEqual(json.loads(fetched.stdout), original)
+                self.assertNotIn(str(repo), fetched.stdout)
+                self.assertNotIn("Reconcile Studio scope", fetched.stdout)
+                self.assertNotIn("work_order", fetched.stdout)
+                self.assertNotEqual(deposit("0" * 64).returncode, 0)
                 first = deposit(pin)
                 self.assertEqual(first.returncode, 0, first.stderr)
                 evidence = json.loads(first.stdout)
@@ -448,7 +470,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 queued = outbox / f"response-{pin}-{approved}.json"
                 self.assertEqual(queued.stat().st_mode & 0o777, 0o600)
                 inode = queued.stat().st_ino
-                self.assertTrue(json.loads(deposit(pin).stdout)["reused"])
+                self.assertTrue(json.loads(deposit(pin, legacy=True).stdout)["reused"])
                 self.assertEqual(queued.stat().st_ino, inode)
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
 
@@ -481,6 +503,7 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
                 bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                             "commit", "--allow-empty", "-qm", "changed checkout")
+                self.assertNotEqual(invoke(pin, "--fetch-request").returncode, 0)
                 resume(pin)
                 assert_blocked()
 

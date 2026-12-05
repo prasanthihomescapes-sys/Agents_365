@@ -12,7 +12,7 @@ import time
 from core import fingerprint
 from engineering_roles import normalize
 from studio_builder_handoff import prepare_builder
-from studio_maya_bridge import MAX_WIRE, make_request, make_response
+from studio_maya_bridge import MAX_WIRE, REQUEST_VERSION, make_request, make_response
 from studio_packet_verify import is_digest, object_pairs, reject_constant
 from studio_work_order import snapshot, status
 from studio_work_order_ui import repository_order
@@ -183,24 +183,56 @@ def current_request(request):
     return fingerprint(request)
 
 
-def queue_response(root, repo, request, request_pin, response):
-    """Deposit unapproved response bytes only; never stage or infer approval."""
-    if not is_digest(request_pin) or not hmac.compare_digest(current_request(request), request_pin):
-        raise ValueError("The response must identify the exact current request.")
+def pickup_name(request_pin):
+    if not is_digest(request_pin):
+        raise ValueError("The exact request SHA-256 is required.")
+    return f"pickup-{request_pin}.json"
+
+
+def require_live_request(repo, request, request_pin):
+    if (not is_digest(request_pin) or not hmac.compare_digest(current_request(request), request_pin)
+            or set(request) != {"version", "recipient", "context", "contract_sha256", "release_authorized"}
+            or request["version"] != REQUEST_VERSION or request["recipient"] != "maya"):
+        raise ValueError("The exact current Maya request is required.")
     authority = request["context"]["authority"]
     if snapshot(repo) != {key: authority[key] for key in ("base_commit", "base_tree")} or status(repo):
-        raise ValueError("The response must reference the unchanged source checkout.")
+        raise ValueError("The request must reference the unchanged source checkout.")
+
+
+def store_immutable(root, repo, name, document):
+    try:
+        write_record(root, repo, name, document, immutable=True)
+    except FileExistsError:
+        if read_record(root, repo, name) != document:
+            raise ValueError("Saved handoff does not match its original content.") from None
+        return True
+    return False
+
+
+def publish_pickup(root, repo, packet, order, child, order_pin, child_pin, request):
+    """Publish only the approved Builder projection, never the private review or brief."""
+    expected = make_request(repo, packet, order, child, order_pin, child_pin)
+    if request != expected:
+        raise ValueError("The request does not reproduce the live approved work order.")
+    pin = fingerprint(expected)
+    require_live_request(repo, expected, pin)
+    return store_immutable(root, repo, pickup_name(pin), expected)
+
+
+def read_pickup(root, repo, request_pin):
+    """Read one explicitly published request; never search the directory."""
+    request = read_record(root, repo, pickup_name(request_pin))
+    require_live_request(repo, request, request_pin)
+    return request
+
+
+def queue_response(root, repo, request, request_pin, response):
+    """Deposit unapproved response bytes only; never stage or infer approval."""
+    require_live_request(repo, request, request_pin)
     if response != make_response(request, response["patch"]):
         raise ValueError("The response does not bind the request.")
     response_pin = fingerprint(response)
-    name = response_name(request_pin, response_pin)
-    try:
-        write_record(root, repo, name, response, immutable=True)
-        reused = False
-    except FileExistsError:
-        if read_record(root, repo, name) != response:
-            raise ValueError("The queued response differs from its original bytes.") from None
-        reused = True
+    reused = store_immutable(root, repo, response_name(request_pin, response_pin), response)
     return {"status": "queued_unapproved", "request_sha256": request_pin, "response_sha256": response_pin,
             "reused": reused, "staging_authorized": False, "release_authorized": False}
 
@@ -224,18 +256,25 @@ def read_cli_input(path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Deposit a local Maya response without staging it.")
+    parser = argparse.ArgumentParser(description="Pick up an approved Maya request or deposit an unapproved response.")
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--outbox", type=Path, required=True)
-    parser.add_argument("--request", type=Path, required=True)
+    parser.add_argument("--request", type=Path)
     parser.add_argument("--request-sha256", required=True)
-    parser.add_argument("--response", type=Path, required=True)
+    parser.add_argument("--response", type=Path)
+    parser.add_argument("--fetch-request", action="store_true")
     args = parser.parse_args(argv)
+    if args.fetch_request and (args.request is not None or args.response is not None):
+        parser.error("Fetch uses only the published request digest, not input files.")
+    if not args.fetch_request and args.response is None:
+        parser.error("Deposit requires a response file.")
     try:
-        result = queue_response(args.outbox, args.repo, read_cli_input(args.request),
-                                args.request_sha256, read_cli_input(args.response))
+        request = (read_cli_input(args.request) if args.request is not None
+                   else read_pickup(args.outbox, args.repo, args.request_sha256))
+        result = request if args.fetch_request else queue_response(
+            args.outbox, args.repo, request, args.request_sha256, read_cli_input(args.response))
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
-        parser.exit(1, "Maya response not queued: check the request, response, checkout, and private outbox.\n")
+        parser.exit(1, "Local Maya handoff blocked: check the published request, exact digest, checkout, and private outbox.\n")
     print(json.dumps(result))
     return 0
 

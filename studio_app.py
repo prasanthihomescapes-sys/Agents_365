@@ -18,7 +18,8 @@ from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
 from studio_maya_inbox import (
-    SETTING as MAYA_OUTBOX, load_outbox, read_queued_response, read_resume, save_outbox, save_resume, verify_resume,
+    SETTING as MAYA_OUTBOX, load_outbox, publish_pickup, read_queued_response, read_resume, save_outbox,
+    save_resume, verify_resume,
 )
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
@@ -558,7 +559,16 @@ def render_maya_handoff(packet, repository, handoff):
     st.code(fingerprint(request), language=None)
     st.download_button("Download Maya request", json.dumps(request, indent=2),
                        file_name="agents365-maya-request.json", mime="application/json", on_click="ignore")
-    st.caption("Give the request to Maya. Select a response source and enter its separately reviewed digest.")
+    if outbox and st.button("Publish approved Maya request to local outbox", key="studio_pickup_" + order_pin):
+        try:
+            reused = publish_pickup(outbox, Path(repo), packet, order, child, order_pin, child_pin, request)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
+            st.warning("Local pickup not published. Check the current request and private outbox.")
+        else:
+            st.success("The exact request is already available for local pickup." if reused
+                       else "The approved request is ready for local pickup. No coding tool was started.")
+    st.caption("The coding tool can use local pickup or the downloaded request. "
+               "Select a response source and enter its separately reviewed digest.")
     ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
              "order_envelope": order, "contract_pin": child_pin}
     with st.form("studio_maya_response_" + order_pin, clear_on_submit=True):
