@@ -1,5 +1,6 @@
 """Exercise the real Studio role skills against one scoped Agents_365 revision."""
 import argparse
+from base64 import b64decode
 import difflib
 from hashlib import sha256
 import json
@@ -190,6 +191,141 @@ def prove_maya_handoff(root, source, plan_root, image_id, *, candidate_only):
     return {**report, "status": release["status"], "isolated_qa": qa}
 
 
+MAYA_FILE_BASE = "1a2a557f666509af14fd3abafd303b3d8597c3f6"
+MAYA_FILE_TREE = "f2dfa0d5363d39600dfa02dd6e86f0d6b5ad2edc"
+MAYA_FILE_PATCH = "afe70a38d65221dfccdb4ee97b58a41ed1951739c8274110ed39a3e554c1b441"
+MAYA_FILE_CANDIDATE = "d5be7c1c84a94d59e15d118cfbf2504b4902476e2c4824d24fdb5d0e543057af"
+MAYA_FILE_BRIEF = (
+    "Import a local Maya response from the workbench", "Maintenance",
+    "Accept a local JSON response file so the operator does not copy and paste patch JSON.",
+    "Keep the existing paste option and accept only one input.\n"
+    "Reject missing, oversized and malformed files without staging.\n"
+    "Retain separate digest and exact request checks.",
+    "Only studio_app.py. Localhost only, no network tasks, approval changes or release.",
+)
+
+
+def check_file_workbench(app_file, source, outbox, response, candidate_digest):
+    """Exercise the candidate UI; inject only browser-selected file bytes."""
+    import io
+    import os
+    from unittest.mock import patch as override
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    settings = {"AGENTS365_STUDIO_REPOSITORY": str(source), "AGENTS365_STUDIO_ALLOWED_PATHS": APP,
+                "AGENTS365_STUDIO_MAYA_OUTBOX": str(outbox), "AGENTS365_STUDIO_HOME": "",
+                "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
+    option = st.get_option
+    wire = json.dumps(response).encode()
+    selected = [None]
+
+    def file_input(label, **options):
+        need(label == "Local Maya response file (optional)" and options.get("type") == ["json"],
+             "Wrong response file control.")
+        return io.BytesIO(selected[0]) if selected[0] is not None else None
+
+    with override.dict(os.environ, settings), override("streamlit.get_option",
+            side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)), \
+            override("streamlit.file_uploader", side_effect=file_input):
+        app = AppTest.from_file(str(app_file), default_timeout=45).run()
+        app.checkbox[0].check()
+        title, kind, goal, criteria, limits = MAYA_FILE_BRIEF
+        app.text_input[0].set_value(title)
+        app.selectbox[0].select(kind)
+        app.text_area[0].set_value(goal)
+        app.text_area[1].set_value(criteria)
+        app.text_input[1].set_value(limits)
+        app.button[0].click().run()
+        app.button(key="studio_resume_maya").click().run()
+        need(not app.exception and any("Saved Maya request resumed" in x.value for x in app.success),
+             "New session did not resume its exact approval.")
+
+        def submit(payload, pin, text=""):
+            selected[0] = payload
+            next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").set_value(pin)
+            next(w for w in app.text_area if w.label == "Maya response JSON").set_value(text)
+            next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+            need(not app.exception, "Response file UI raised an exception.")
+
+        pin = fingerprint(response)
+        for payload, digest, text in (
+            (None, pin, ""), (b"{", pin, ""), (b" " * (512 * 1024 + 1), pin, ""),
+            (wire, pin, wire.decode()), (wire, "0" * 64, ""),
+        ):
+            submit(payload, digest, text)
+            need("result" not in app.session_state["studio_maya_build"]
+                 and any("Maya response rejected" in w.value for w in app.warning),
+                 "Invalid file or missing approval was not blocked.")
+        submit(wire, pin)
+        result = app.session_state["studio_maya_build"]["result"]
+        need(result["review_record"]["receipt"]["candidate_sha256"] == candidate_digest
+             and not result["review_record"]["receipt"]["release_authorized"], "UI staged the wrong candidate.")
+        submit(None, pin, wire.decode())
+        need(app.session_state["studio_maya_build"]["result"]["reused"], "Paste fallback did not replay.")
+
+
+def prove_maya_file(root, source, plan_root, image_id, *, candidate_only):
+    """Reissue a scoped test order and prove the exact prior Maya-authored bytes."""
+    from studio_maya_inbox import load_outbox, save_outbox
+    from studio_work_order_ui import repository_order
+
+    pinned = root / "maya-file-source"
+    git(source, "clone", "--quiet", "--local", "--no-hardlinks", str(source), str(pinned))
+    git(pinned, "checkout", "--quiet", "--detach", MAYA_FILE_BASE)
+    git(pinned, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
+    need(git(pinned, "rev-parse", "HEAD^{tree}").decode().strip() == MAYA_FILE_TREE,
+         "Maya file proof source tree changed.")
+    encoded = (ROOT / "scripts/fixtures/studio-maya-response-file.patch.b64").read_bytes()
+    patch = b64decode(b"".join(encoded.splitlines()), validate=True)
+    need(sha256(patch).hexdigest() == MAYA_FILE_PATCH, "Original Maya file patch bytes changed.")
+    packet = run_studio(plan_root, normalize(*MAYA_FILE_BRIEF), langgraph=True)
+    handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
+    scope = (str(pinned), (APP,))
+    order = repository_order(packet, handoff, scope)
+    outbox = root / "maya-file-outbox"
+    outbox.mkdir(mode=0o700)
+    saved = save_outbox(outbox, packet, handoff, scope, order)
+    need(load_outbox(outbox, packet, handoff, scope) == saved, "Durable order did not reconcile.")
+    order_pin = order["work_order_sha256"]
+    child = prepare_builder(pinned, packet, order["work_order"], order_pin, [APP])
+    request = saved["request"]
+    response = make_response(request, patch.decode("utf-8"))
+    args = (pinned, root / "jobs", packet, order, child, order_pin, child["contract_sha256"], request, response)
+    staged = stage_response(*args, fingerprint(response))
+    repeat = stage_response(*args, fingerprint(response), langgraph=False)
+    record = staged["review_record"]
+    candidate_digest = record["receipt"]["candidate_sha256"]
+    need(staged["team"]["steps"][-1]["skill"] == MAYA_SKILL
+         and candidate_digest == MAYA_FILE_CANDIDATE and record["receipt"]["patch_sha256"] == MAYA_FILE_PATCH
+         and repeat["reused"] and repeat["review_record"] == record
+         and not staged["quality"]["blocks_qa"] and not git(pinned, "status", "--porcelain"),
+         "File-import candidate did not match Maya's original or replay.")
+    check_file_workbench(Path(record["candidate_path"]) / APP, pinned, outbox, response, candidate_digest)
+    observed = {r["role"]: {"skill": r["skill"], "output_sha256": r["output_sha256"]}
+                for r in staged["team"]["steps"]}
+    observed.update({r["role"]: {"skill": r["skill"], "output_sha256": fingerprint(r)}
+                     for r in staged["quality"]["checks"]})
+    report = {"status": "qa_not_run", "observed_roles": observed, "base_commit": MAYA_FILE_BASE,
+              "request_sha256": fingerprint(request), "response_sha256": fingerprint(response),
+              "candidate_sha256": candidate_digest, "patch_sha256": MAYA_FILE_PATCH, "provider_called": False,
+              "release_authorized": False, "file_workbench_checked": True}
+    if candidate_only:
+        return report
+    cap = prepare(Path(record["candidate_path"]), packet, record["work_order"], order_pin, image_id, "studio-unit")
+    capsule, pin = cap["capsule"], cap["capsule_sha256"]
+    run_id = ready_for_qa(record, packet, capsule, pin)
+    qa = run_candidate_qa(record, packet, staged, capsule, pin, langgraph=True)
+    release = review_handoff(record, packet, staged, capsule, pin, qa, run_id, langgraph=True)
+    observed["qa"] = {"skill": qa["qa_skill"], "output_sha256": fingerprint(qa)}
+    observed.update({role: {"skill": step["skill"], "output_sha256": fingerprint(step)}
+                     for role, step in release["steps"].items()})
+    need(qa["test_suite_passed"] is True and set(ROLES) == observed.keys()
+         and release["status"] == "ready_for_human_review" and release["release_authorized"] is False,
+         "File-import scoped QA, role evidence or human release boundary failed.")
+    return {**report, "status": release["status"], "isolated_qa": qa, "release_review": release}
+
+
 def prove(root, *, image_id, base_image, candidate_only=False):
     head = git(ROOT, "rev-parse", "HEAD").decode().strip()
     source = root / "source"
@@ -199,6 +335,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
     plan_root = root / "plans"
     local_authoring = prove_local_authoring(root, source, plan_root, image_id, candidate_only=candidate_only)
     maya_handoff = prove_maya_handoff(root, source, plan_root, image_id, candidate_only=candidate_only)
+    maya_file = prove_maya_file(root, source, plan_root, image_id, candidate_only=candidate_only)
     fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
     initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
     ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
@@ -238,7 +375,8 @@ def prove(root, *, image_id, base_image, candidate_only=False):
               "feedback_sha256": feedback_pin, "revision_packet_sha256": fingerprint(revised),
               "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
               "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False,
-              "local_authoring": local_authoring, "maya_handoff": maya_handoff}
+              "local_authoring": local_authoring, "maya_handoff": maya_handoff,
+              "maya_file_import": maya_file}
     if candidate_only:
         return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
 
@@ -288,6 +426,11 @@ def main():
     print("Fresh Builder result:", result["local_authoring"]["status"], result["local_authoring"]["candidate_sha256"])
     if result["local_authoring"].get("isolated_qa"):
         print("Fresh Builder QA snapshot:", result["local_authoring"]["isolated_qa"]["snapshot_sha256"])
+    maya_file = result["maya_file_import"]
+    print(f"Maya file proof: {len(maya_file['observed_roles'])}/15 observed ({maya_file['status']})",
+          maya_file["candidate_sha256"], maya_file["patch_sha256"])
+    if maya_file.get("isolated_qa"):
+        print("Maya file QA snapshot:", maya_file["isolated_qa"]["snapshot_sha256"])
     print("Maya bridge result:", result["maya_handoff"]["status"], result["maya_handoff"]["patch_sha256"])
     if result["maya_handoff"].get("isolated_qa"):
         print("Maya bridge QA snapshot:", result["maya_handoff"]["isolated_qa"]["snapshot_sha256"])
