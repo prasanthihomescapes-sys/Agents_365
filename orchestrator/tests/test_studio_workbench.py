@@ -271,6 +271,8 @@ class StudioWorkbenchTests(unittest.TestCase):
         return app
 
     def test_maya_workbench_issues_bound_request_and_stages_only_approved_response(self):
+        from io import BytesIO
+
         from studio_maya_bridge import make_response
         from studio_work_order_ui import repository_order
 
@@ -289,8 +291,11 @@ class StudioWorkbenchTests(unittest.TestCase):
                         "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
             option = st.get_option
             address = ["0.0.0.0"]
+            selected = [None]
             with patch.dict(os.environ, settings), patch("streamlit.get_option",
-                    side_effect=lambda key: address[0] if key == "server.address" else option(key)):
+                    side_effect=lambda key: address[0] if key == "server.address" else option(key)), \
+                    patch("streamlit.file_uploader", side_effect=lambda *a, **kw:
+                          BytesIO(selected[0]) if selected[0] is not None else None):
                 app = self.submit_repo_review()
                 app.button(key="studio_order_draft").click().run()
                 self.assertFalse(any(x.value == "Maya coding handoff" for x in app.subheader))
@@ -339,16 +344,21 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(app.session_state["studio_maya_build"]["request"], request)
                 self.assertTrue(any("Saved Maya request resumed" in x.value for x in app.success))
 
-                def submit(pin):
-                    next(w for w in app.text_area if w.label == "Maya response JSON").set_value(json.dumps(response))
+                def submit(pin, *, as_file=False, malformed=False):
+                    wire = json.dumps(response)
+                    selected[0] = b"{" if malformed else wire.encode() if as_file else None
+                    next(w for w in app.text_area if w.label == "Maya response JSON").set_value(
+                        "" if selected[0] is not None else wire)
                     next(w for w in app.text_input if w.label == "Approved Maya response SHA-256").set_value(pin)
                     next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
                     self.assertFalse(app.exception)
 
-                submit("0" * 64)
+                submit(fingerprint(response), malformed=True)
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                submit("0" * 64, as_file=True)
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
                 self.assertTrue(any("Maya response rejected" in x.value for x in app.warning))
-                submit(fingerprint(response))
+                submit(fingerprint(response), as_file=True)
                 result = app.session_state["studio_maya_build"]["result"]
                 self.assertEqual(result["team"]["steps"][-1]["skill"], "build.maya-local-bridge@1")
                 self.assertFalse(result["review_record"]["receipt"]["release_authorized"])

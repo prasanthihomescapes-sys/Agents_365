@@ -483,6 +483,20 @@ def render_repository_order(packet, handoff):
     return scope, order
 
 
+def parse_maya_response(text, uploaded):
+    """Read exactly one bounded local input without trusting its filename."""
+    if bool(text.strip()) == (uploaded is not None):
+        raise ValueError("Provide exactly one Maya response.")
+    raw = uploaded.read(MAX_WIRE + 1) if uploaded is not None else text.encode("utf-8")
+    if not 0 < len(raw) <= MAX_WIRE:
+        raise ValueError("Maya response exceeds the maximum size.")
+    response = json.loads(raw.decode("utf-8"), object_pairs_hook=object_pairs,
+                          parse_constant=reject_constant)
+    if not isinstance(response, dict):
+        raise ValueError("Maya response must be a JSON object.")
+    return response
+
+
 def render_maya_handoff(packet, repository, handoff):
     """Use the same approved local request/response protocol as the CLI."""
     state_key = "studio_maya_build"
@@ -533,18 +547,17 @@ def render_maya_handoff(packet, repository, handoff):
     st.code(fingerprint(request), language=None)
     st.download_button("Download Maya request", json.dumps(request, indent=2),
                        file_name="agents365-maya-request.json", mime="application/json", on_click="ignore")
-    st.caption("Give the request to Maya. Paste back the response and its separately reviewed digest.")
+    st.caption("Give the request to Maya. Import the response file or paste JSON, then enter the separately reviewed digest.")
     ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
              "order_envelope": order, "contract_pin": child_pin}
     with st.form("studio_maya_response_" + order_pin, clear_on_submit=True):
+        uploaded = st.file_uploader("Local Maya response file (optional)", type=["json"])
         wire = st.text_area("Maya response JSON", max_chars=MAX_WIRE)
         response_pin = st.text_input("Approved Maya response SHA-256", max_chars=64)
         stage = st.form_submit_button("Stage approved Maya response")
     if stage:
         try:
-            if not 0 < len(wire.encode("utf-8")) <= MAX_WIRE:
-                raise ValueError("Maya response exceeds the maximum size.")
-            response = json.loads(wire, object_pairs_hook=object_pairs, parse_constant=reject_constant)
+            response = parse_maya_response(wire, uploaded)
             result = stage_response(Path(repo), ready["jobs"], packet, order, child, order_pin, child_pin,
                                     request, response, response_pin,
                                     langgraph=st.session_state.get("studio_run_engine") == "LangGraph")
