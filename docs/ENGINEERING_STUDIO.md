@@ -173,3 +173,27 @@ Builder dispatch boundary. It verifies that an urgent synthetic alert triggers n
 and appears in neither the Builder request nor its journal. Studio does not connect live Gmail.
 This is a boundary for trusted host integrations, not a sandbox for arbitrary adapter code.
 New connectors must use it rather than passing credentials or unchecked payloads to workers.
+
+### Author a fresh patch without a model
+
+Use the local Builder for a tightly scoped edit to one existing top-level Python constant.
+It supports replacing a pinned string, boolean, or non-negative integer with a distinct value
+of the same type. It reads the exact approved Git blob, rejects stale values and ambiguous
+assignments, parses the revised source without executing it, and generates the patch at
+dispatch time. There is no model call, arbitrary command, or prewritten response file.
+
+Scope the work order and child contract to the one file. Prepare an edit JSON containing
+`path`, `name`, `previous`, and `replacement`, then run:
+
+```bash
+python orchestrator/studio_local_builder_cli.py packet.json order.json child.json edit.json \
+  --repo /absolute/source --jobs-root /private/jobs --output /private/local-edit.json
+```
+
+Review the configuration. Set `AGENTS365_STUDIO_APPROVED_REPLAY` to the local edit file and
+`AGENTS365_STUDIO_APPROVED_REPLAY_SHA256` to its reviewed pin. Studio labels the local option
+**Author and stage approved edit**. It still binds the PRD and scope, runs specialist checks,
+and requires separately approved isolated QA before human release review. A retry reuses the
+recorded patch rather than authoring again. CI checks a real heading change in `studio_app.py`
+and retains the fresh Builder and QA evidence next to the existing 15-role replay regression.
+This tool is purpose-built for single constant edits, not general-purpose autonomous coding.

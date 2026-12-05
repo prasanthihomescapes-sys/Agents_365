@@ -11,6 +11,7 @@ from pathlib import Path
 
 from core import encode, fingerprint
 from studio_builder_handoff import prepare_builder, private_jobs, stage_builder_patch, touched_paths
+from studio_literal_builder import LiteralBlocked
 from studio_packet_verify import is_digest, load_packet
 from task_io import AccessDenied, Action, Grant, Source, TaskIO
 
@@ -158,6 +159,9 @@ def dispatch(repo, jobs_root, packet, order, approved_order, contract, approved_
                         patch = scope.read_local_result(handle)
                     except AccessDenied:
                         raise DispatchBlocked("task_scope_inactive") from None
+                    except LiteralBlocked:
+                        record(db, approved_contract, "rejected")
+                        raise DispatchBlocked("approved_local_edit_rejected") from None
                     except Exception:
                         # An unknown adapter outcome must never become an automatic retry.
                         raise DispatchBlocked("adapter_outcome_unknown_reconcile_before_retry") from None

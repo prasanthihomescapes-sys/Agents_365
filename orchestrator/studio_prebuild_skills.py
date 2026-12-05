@@ -97,6 +97,8 @@ def coordinate(ready, packet, dispatch, *, langgraph):
 
     def record(role, artifact, output_pin=None):
         skill, tool = SKILLS[role]
+        if role == "build" and ready.get("fresh_authoring"):
+            skill, tool = ready["builder_skill"], "author_patch_from_frozen_python_blob"
         trace.append({"role": role, "skill": skill, "tool": tool, "output_sha256": output_pin or fingerprint(artifact)})
         artifacts[role] = artifact
 

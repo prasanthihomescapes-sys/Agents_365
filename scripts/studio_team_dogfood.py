@@ -16,6 +16,9 @@ from engineering_studio import run_studio
 from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_model_replay import Route
+from studio_local_builder_cli import configuration
+from studio_literal_builder import SKILL as LOCAL_SKILL
+from studio_builder_handoff import bounded_git
 from studio_model_replay_cli import make_plan
 from studio_release_skills import review_handoff
 from studio_replay_workbench import execute_replay, verified_replay
@@ -91,6 +94,54 @@ def replay(root, source, packet, changed, plan_root):
     return verified_replay(str(config), sha256(body).hexdigest(), packet, handoff)
 
 
+def prove_local_authoring(root, source, plan_root, image_id, *, candidate_only):
+    """A product change authored at runtime, not supplied by the rehearsal as a patch."""
+    fields = ("Clarify the Studio build heading", "Maintenance",
+              "Make the heading describe the candidate reviewers will see.",
+              "Rename the existing Build candidate heading without changing permissions or behavior.", CONSTRAINTS)
+    packet = run_studio(plan_root, normalize(*fields), langgraph=True)
+    order = draft(source, packet, fingerprint(packet), [APP], 1200)
+    child = prepare_builder(source, packet, order["work_order"], order["work_order_sha256"], [APP])
+    edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate",
+            "replacement": "Build review candidate"}
+    cfg = configuration(source, root / "jobs", packet, order, child, edit)
+    raw = json.dumps(cfg).encode()
+    config = root / "local-authoring.json"
+    config.write_bytes(raw)
+    handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
+    ready = verified_replay(str(config), sha256(raw).hexdigest(), packet, handoff)
+    one = execute_replay(ready, packet, langgraph=True)
+    second = execute_replay(ready, packet, langgraph=True)
+    rec = one["review_record"]
+    staged_repo = Path(rec["candidate_path"])
+    src = bounded_git(staged_repo, "show", f":{APP}")
+    base = bounded_git(source, "show", f"HEAD:{APP}")
+    before = b'BUILD_SECTION = "Build candidate"'
+    after = b"BUILD_SECTION = 'Build review candidate'"
+    need(base.count(before) == 1 and src == base.replace(before, after, 1)
+         and rec["receipt"]["paths"] == [APP] and not git(source, "status", "--porcelain"),
+         "Fresh tool did not produce the one approved source edit.")
+    role = one["team"]["steps"][-1]
+    need(one["fresh_authoring"] is True and role["skill"] == LOCAL_SKILL
+         and role["output_sha256"] == rec["receipt_sha256"]
+         and one["reused"] is False and second["reused"] is True
+         and one["dispatch_sha256"] == second["dispatch_sha256"]
+         and one["quality"]["blocks_qa"] is False, "Fresh Builder handoff or idempotency failed.")
+    result = {"skill": LOCAL_SKILL, "status": "qa_not_run", "candidate_sha256": rec["receipt"]["candidate_sha256"],
+              "builder_receipt_sha256": rec["receipt_sha256"], "fresh_authoring": True,
+              "reused_exact_receipt": True, "provider_called": False, "release_authorized": False}
+    if candidate_only:
+        return result
+    approval = prepare(staged_repo, packet, rec["work_order"], rec["work_order_sha256"], image_id, "studio-unit")
+    capsule, pin = approval["capsule"], approval["capsule_sha256"]
+    qa = run_candidate_qa(rec, packet, one, capsule, pin, langgraph=True)
+    review = review_handoff(rec, packet, one, capsule, pin, qa,
+                           ready_for_qa(rec, packet, capsule, pin), langgraph=True)
+    need(qa["test_suite_passed"] is True and review["status"] == "ready_for_human_review"
+         and review["release_authorized"] is False, "Fresh patch did not pass isolated QA and handoff.")
+    return {**result, "status": review["status"], "isolated_qa": qa}
+
+
 def prove(root, *, image_id, base_image, candidate_only=False):
     head = git(ROOT, "rev-parse", "HEAD").decode().strip()
     source = root / "source"
@@ -98,6 +149,7 @@ def prove(root, *, image_id, base_image, candidate_only=False):
     git(source, "checkout", "--quiet", "--detach", head)
     git(source, "remote", "set-url", "origin", f"https://github.com/{REPOSITORY}.git")
     plan_root = root / "plans"
+    local_authoring = prove_local_authoring(root, source, plan_root, image_id, candidate_only=candidate_only)
     fields = ("Studio review handoff", "New feature", GOAL, CRITERIA, CONSTRAINTS, DATA_TYPE[0])
     initial = run_studio(plan_root, normalize(*fields), version=VERSION, langgraph=True)
     ready_bad = replay(root, source, initial, patch_for(source, base_image, revised=False), plan_root)
@@ -136,7 +188,8 @@ def prove(root, *, image_id, base_image, candidate_only=False):
               "blocked_candidate_sha256": bad_quality["candidate_sha256"], "blocked_at": "docs",
               "feedback_sha256": feedback_pin, "revision_packet_sha256": fingerprint(revised),
               "builder_receipt_sha256": record["receipt_sha256"], "candidate_sha256": quality["candidate_sha256"],
-              "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False}
+              "observed_roles": observed, "builder_reused_exact_receipt": True, "release_authorized": False,
+              "local_authoring": local_authoring}
     if candidate_only:
         return {**report, "status": "qa_not_run", "unobserved_roles": sorted(set(ROLES) - observed.keys())}
 
@@ -183,6 +236,9 @@ def main():
     print(f"Studio team proof: {len(result['observed_roles'])}/15 observed ({result['status']}); "
           "no release authorized.")
     print("Candidate SHA-256:", result["candidate_sha256"])
+    print("Fresh Builder result:", result["local_authoring"]["status"], result["local_authoring"]["candidate_sha256"])
+    if result["local_authoring"].get("isolated_qa"):
+        print("Fresh Builder QA snapshot:", result["local_authoring"]["isolated_qa"]["snapshot_sha256"])
     print("Evidence file SHA-256:", sha256(args.output.read_bytes()).hexdigest())
     if result.get("isolated_qa"):
         print("Isolated QA snapshot SHA-256:", result["isolated_qa"]["snapshot_sha256"])

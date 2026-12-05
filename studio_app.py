@@ -28,6 +28,8 @@ from studio_team_qa import load_capsule, ready_for_qa, run_candidate_qa
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
+BUILD_SECTION = "Build candidate"
+
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
 st.title("Agents_365 Studio")
 st.caption("Local workbench")
@@ -165,7 +167,7 @@ def render_replay(packet, handoff):
         st.session_state.pop(saved_key, None)
         st.session_state.pop("studio_qa_result", None)
         return False
-    st.subheader("Build candidate")
+    st.subheader(BUILD_SECTION)
     if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
         st.session_state.pop(saved_key, None)
         st.session_state.pop("studio_qa_result", None)
@@ -181,8 +183,14 @@ def render_replay(packet, handoff):
         st.warning("No matching approved offline replay. Nothing was staged from this view.")
         return True
 
-    st.caption("Offline replay only. This stages an approved patch locally; it does not call a model or run the patch.")
-    if st.button("Run approved offline replay", key="studio_run_approved_replay"):
+    fresh = ready.get("fresh_authoring", False)
+    if fresh:
+        st.caption("The local coding tool authors one approved Python edit from the pinned source. No model or network is used.")
+        st.text("Approved target: " + " · ".join(ready["edit_target"]))
+    else:
+        st.caption("Offline replay only. This stages an approved patch locally; it does not call a model or run the patch.")
+    label = "Author and stage approved edit" if fresh else "Run approved offline replay"
+    if st.button(label, key="studio_run_approved_replay"):
         st.session_state.pop(saved_key, None)
         try:
             st.session_state[saved_key] = execute_replay(
@@ -190,7 +198,8 @@ def render_replay(packet, handoff):
         except SkillBlocked as exc:
             st.error("Engineering run blocked: " + str(exc))
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            st.error("The replay could not be confirmed. Check its local evidence before trying again.")
+            st.error("The local edit was not staged. Check the approved constant and source evidence."
+                     if fresh else "The replay could not be confirmed. Check its local evidence before trying again.")
     result = st.session_state.get(saved_key)
     if result and result["approved_config_sha256"] == ready["approved_config_sha256"]:
         try:
@@ -200,7 +209,9 @@ def render_replay(packet, handoff):
             st.session_state.pop("studio_qa_result", None)
             st.warning("The staged candidate changed or expired. Preview withheld.")
         else:
-            st.success("Reused the same staged candidate." if result["reused"] else "Offline candidate staged for review.")
+            st.success("Reused the same staged candidate." if result["reused"] else
+                       "New local patch staged for review." if result["fresh_authoring"] else
+                       "Offline candidate staged for review.")
             st.subheader("Staged candidate")
             quality = result.get("quality")
             screened = quality and quality["candidate_sha256"] == view["candidate_sha256"]
