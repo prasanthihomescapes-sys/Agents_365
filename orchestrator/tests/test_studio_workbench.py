@@ -368,6 +368,80 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertTrue(app.session_state["studio_maya_build"]["result"]["reused"])
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
 
+    def test_direct_maya_resume_rebuilds_exact_approval_without_retyping(self):
+        from studio_maya_bridge import make_response
+
+        with TemporaryDirectory() as directory:
+            repo, outbox = Path(directory) / "source", Path(directory) / "outbox"
+            repo.mkdir()
+            outbox.mkdir(mode=0o700)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "--allow-empty", "-qm", "pinned base")
+            p = "orchestrator/maya_direct.py"
+            settings = {"AGENTS365_STUDIO_REPOSITORY": str(repo), "AGENTS365_STUDIO_ALLOWED_PATHS": p,
+                        "AGENTS365_STUDIO_MAYA_OUTBOX": str(outbox),
+                        "AGENTS365_STUDIO_QA_CAPSULE": "", "AGENTS365_STUDIO_QA_CAPSULE_SHA256": ""}
+            option = st.get_option
+            with patch.dict(os.environ, settings), patch("streamlit.get_option",
+                    side_effect=lambda key: "127.0.0.1" if key == "server.address" else option(key)):
+                initial = self.submit_repo_review()
+                initial.button(key="studio_order_draft").click().run()
+                toggle = next(w for w in initial.checkbox if w.label == "Save the non-sensitive brief for direct resume")
+                self.assertFalse(toggle.value)
+                toggle.check()
+                next(b for b in initial.button if b.label == "Approve scope and create Maya request").click().run()
+                original = initial.session_state["studio_maya_build"]["request"]
+                pin = fingerprint(original)
+                [stored] = list(outbox.iterdir())
+                self.assertEqual(stored.name, f"resume-{pin}.json")
+                self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+                raw = stored.read_bytes()
+                app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+
+                def resume(digest):
+                    next(x for x in app.text_input if x.label == "Saved Maya request SHA-256").set_value(digest)
+                    next(b for b in app.button if b.label == "Resume by request SHA-256").click().run()
+                    self.assertFalse(app.exception)
+                def assert_blocked():
+                    self.assertTrue(any("No verified Maya request" in w.value for w in app.warning))
+                    self.assertFalse(any(x.label == "Stage approved Maya response" for x in app.button))
+
+                resume("0" * 64)
+                assert_blocked()
+                altered = json.loads(raw)
+                altered["brief"]["name"] = "A different title"
+                stored.write_text(json.dumps(altered))
+                resume(pin)
+                assert_blocked()
+                stored.write_bytes(raw)
+                with patch("studio_maya_inbox.time.time", return_value=original["context"]["authority"]["expires_at"]):
+                    resume(pin)
+                    assert_blocked()
+
+                resume(pin)
+                self.assertTrue(any("Saved Maya request resumed" in x.value for x in app.success))
+                self.assertEqual(app.session_state["studio_maya_build"]["request"], original)
+                self.assertTrue(any(x.label == "Approved Maya response SHA-256" for x in app.text_input))
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                response = make_response(original, f"diff --git a/{p} b/{p}\nnew file mode 100644\n"
+                    f"--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+DIRECT_MAYA_TEST = True\n")
+                next(x for x in app.text_area if x.label == "Maya response JSON").set_value(json.dumps(response))
+                next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+                self.assertTrue(any("Maya response rejected" in w.value for w in app.warning))
+                self.assertNotIn("result", app.session_state["studio_maya_build"])
+                next(x for x in app.text_area if x.label == "Maya response JSON").set_value(json.dumps(response))
+                next(x for x in app.text_input if x.label == "Approved Maya response SHA-256").set_value(fingerprint(response))
+                next(b for b in app.button if b.label == "Stage approved Maya response").click().run()
+                result = app.session_state["studio_maya_build"]["result"]
+                self.assertFalse(result["review_record"]["receipt"]["release_authorized"])
+                self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
+                bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "--allow-empty", "-qm", "changed checkout")
+                resume(pin)
+                assert_blocked()
+
     def test_repo_order_from_real_workbench_integrates_with_existing_builder_contract(self):
         with TemporaryDirectory() as directory:
             repo = Path(directory)

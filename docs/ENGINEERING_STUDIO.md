@@ -229,3 +229,12 @@ and select **Resume saved Maya request**. Studio rejects changed or expired evid
 it never refreshes the approval on its own. The response still requires a separately
 reviewed digest. Files are not sent anywhere. Old request files are not automatically
 deleted; remove them from your private outbox when no longer needed.
+
+
+To resume without recreating the brief, opt in to **Save the non-sensitive brief for direct
+resume** before approving a new original project request. Keep the displayed request SHA-256.
+In a new localhost session, open **Resume approved Maya work without retyping**, enter that
+digest, and select **Resume by request SHA-256**. Studio rebuilds the review and rechecks the
+unchanged checkout, exact file scope and original expiry. This does not approve a response,
+restore a previous QA result, or extend an order. Direct resume stores the brief only when
+selected; legacy saved requests and revision briefs keep their existing resume path.

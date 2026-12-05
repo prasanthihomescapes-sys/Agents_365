@@ -17,7 +17,9 @@ from core import fingerprint
 from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
-from studio_maya_inbox import SETTING as MAYA_OUTBOX, load_outbox, save_outbox
+from studio_maya_inbox import (
+    SETTING as MAYA_OUTBOX, load_outbox, read_resume, save_outbox, save_resume, verify_resume,
+)
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
 from studio_decision_summary import OUTCOME_LABELS, decision_summary
@@ -421,6 +423,15 @@ def local_maya_outbox():
     return None
 
 
+def restore_maya_state(scope, record):
+    order, request = record["order"], record["request"]
+    st.session_state["studio_repository_order"] = (scope, order)
+    st.session_state.pop("studio_qa_result", None)
+    st.session_state["studio_maya_build"] = {
+        "order_pin": order["work_order_sha256"], "child_pin": request["contract_sha256"], "request": request,
+    }
+
+
 def render_repository_order(packet, handoff):
     st.subheader("Repository work order")
     try:
@@ -449,14 +460,7 @@ def render_repository_order(packet, handoff):
         except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
             st.warning("No verified Maya request could be resumed. Check the exact review, checkout, and expiry.")
         else:
-            order = record["order"]
-            request = record["request"]
-            st.session_state["studio_repository_order"] = (scope, order)
-            st.session_state.pop("studio_qa_result", None)
-            st.session_state["studio_maya_build"] = {
-                "order_pin": order["work_order_sha256"], "child_pin": request["contract_sha256"],
-                "request": request,
-            }
+            restore_maya_state(scope, record)
             st.success("Saved Maya request resumed. The response still needs separate approval.")
     received = st.session_state.get("studio_repository_order")
     if not received:
@@ -525,10 +529,17 @@ def render_maya_handoff(packet, repository, handoff):
     with st.expander("Review exact Builder scope"):
         st.json(child["contract"]["context"]["authority"])
         st.code(child_pin, language=None)
+    outbox = local_maya_outbox()
+    direct = bool(outbox and not saved and not packet["request"].get("revision_source") and st.checkbox(
+        "Save the non-sensitive brief for direct resume",
+        key="studio_save_resume_" + order_pin,
+        help="Store this brief in the private local outbox. Resume with the exact Maya request SHA-256.",
+    ))
     if st.button("Approve scope and create Maya request", key="studio_make_maya_" + order_pin, disabled=bool(saved)):
         try:
-            if outbox := local_maya_outbox():
-                request = save_outbox(outbox, packet, handoff, (repo, paths), order)["request"]
+            if outbox:
+                persist = save_resume if direct else save_outbox
+                request = persist(outbox, packet, handoff, (repo, paths), order)["request"]
             else:
                 request = make_request(Path(repo), packet, order, child, order_pin, child_pin)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
@@ -636,6 +647,32 @@ if submitted or fixture:
         st.error(str(exc))
     else:
         submit_planning(request, sample=fixture)
+
+
+if outbox := local_maya_outbox():
+    with st.expander("Resume approved Maya work without retyping"):
+        with st.form("studio_direct_resume", clear_on_submit=True):
+            resume_pin = st.text_input("Saved Maya request SHA-256", max_chars=64)
+            resume = st.form_submit_button("Resume by request SHA-256")
+    if resume:
+        try:
+            scope = configured_scope(os.environ)
+            if scope is None:
+                raise ValueError("Repository scope is not configured.")
+            ticket = read_resume(outbox, scope, resume_pin)
+            if not submit_planning(ticket["brief"]):
+                raise ValueError("Could not reproduce the planning evidence.")
+            resumed_packet = st.session_state["studio_result"]
+            resumed_snapshot = review_snapshot(private_session_root(), resumed_packet["job_id"])
+            resumed_handoff = build_brief(resumed_packet, resumed_snapshot)
+            record = verify_resume(ticket, resumed_packet, resumed_handoff, scope, resume_pin)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+            clear_review()
+            st.warning("No verified Maya request could be resumed. Check the saved digest, checkout, and expiry.")
+        else:
+            restore_maya_state(scope, record)
+            st.success("Saved Maya request resumed. The response still needs separate approval.")
+
 
 packet = st.session_state.get("studio_result")
 job = st.session_state.get("studio_job")
