@@ -278,3 +278,15 @@ appears beside the patch and can be downloaded; it binds the Builder receipt,
 candidate, capsule, and observed test output fingerprint. A failed suite is
 not a pass. A changed or expired approval withholds both the action and its
 old result. Studio does not merge, deploy, or grant release approval.
+
+### Release Readiness v1
+
+In **Build an agent**, choose **Release Readiness v1**. It applies the Agents_365
+workflow checklist to local JSON records for an exact repository and commit.
+It reports missing, wrong-commit, pending, or unsuccessful checks and retains
+source run links. Even a complete set of reported passes still requires a human
+to verify the linked records, check independent evidence and decide on release.
+No credentials, network calls, provider spend, or release actions are used.
+
+CLI users can select `--recipe release-readiness@1` on the existing export
+command. Release Notes remains the default when the option is omitted.

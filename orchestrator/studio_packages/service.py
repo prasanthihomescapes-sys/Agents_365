@@ -8,7 +8,8 @@ from studio_build_brief import build_brief
 from studio_run_status import review_snapshot
 
 from .archive import build_archive
-from .recipes.release_notes import RECIPE, line, repository
+from .catalog import DEFAULT_RECIPE, Recipe, recipe_for
+from .recipes.release_notes import line, repository
 
 
 @dataclass(frozen=True)
@@ -16,17 +17,18 @@ class PackageBrief:
     name: str
     audience: str
     repo: str
+    recipe: Recipe
 
     @classmethod
-    def checked(cls, name, audience, repo):
-        return cls(line(name, 80), line(audience, 100), repository(repo))
+    def checked(cls, name, audience, repo, recipe_id):
+        return cls(line(name, 80), line(audience, 100), repository(repo), recipe_for(recipe_id))
 
     def requirements(self):
         return normalize(
             self.name, "New feature",
-            f"Package a local {RECIPE} agent for {self.audience}, scoped to {self.repo}.",
+            f"Package a local {self.recipe.id} agent for {self.audience}, scoped to {self.repo}.",
             "Produce a standalone package with a versioned contract, example, and tests.\n"
-            "Draft notes only from explicitly selected change records in the matching repository.\n"
+            f"{self.recipe.purpose}\n"
             "Do not grant publication, repository mutation, network, or provider authority.",
             "Output a local ZIP only. No credentials, live models or release.",
         )
@@ -44,7 +46,7 @@ def plan_package(root, brief):
             or snapshot["verified_roles"] != list(ROLES)):
         raise ValueError("The verified plan cannot be used for this package.")
     return {
-        "version": "studio-package-planning-v1", "recipe": RECIPE, "job_id": packet["job_id"],
+        "version": "studio-package-planning-v1", "recipe": brief.recipe.id, "job_id": packet["job_id"],
         "review_packet_sha256": handoff["evidence"]["review_packet_sha256"],
         "role_receipt_sha256": snapshot["role_receipt_sha256"],
         "roles": list(ROLES), "acceptance_checklist": handoff["acceptance_checklist"],
@@ -52,8 +54,8 @@ def plan_package(root, brief):
     }
 
 
-def export_package(name, audience, repo):
-    brief = PackageBrief.checked(name, audience, repo)
+def export_package(name, audience, repo, recipe_id=DEFAULT_RECIPE):
+    brief = PackageBrief.checked(name, audience, repo, recipe_id)
     with TemporaryDirectory(prefix="agents365-package-plan-") as root:
         planning = plan_package(root, brief)
-    return build_archive(brief, planning)
+    return build_archive(brief, planning, brief.recipe)

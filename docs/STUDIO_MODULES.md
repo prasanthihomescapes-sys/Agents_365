@@ -29,3 +29,9 @@ archive is a local artifact, not a staged repository edit. Builder, independent
 QA and release approvals for real repository work stay on their existing path.
 New product modules belong at the matching boundary; move adjacent legacy code
 when it is touched rather than renaming the entire checkout and breaking tools.
+
+The fixed `catalog.py` presents a versioned recipe to both entry points. The
+selected recipe is included in the scoped requirements, control-plane receipt,
+runtime contract and archive manifest. The writer does not select recipes or
+grant capabilities. A new recipe supplies an offline runtime, example, and tests
+without adding another workflow graph.
