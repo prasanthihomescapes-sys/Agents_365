@@ -828,6 +828,10 @@ if outbox := local_maya_outbox():
                     pin = entry["request_sha256"]
                     if entry["status"] == "saved":
                         available[pin] = entry
+                        if entry.get("review_status") == "ready_for_human_review":
+                            st.caption(f"{pin[:12]}: QA verified. Ready for human review, not release.")
+                        elif entry.get("review_status") == "unverified":
+                            st.warning(f"{pin[:12]}: Saved QA evidence could not be verified.")
                     else:
                         st.caption(f"{pin[:12]}: {entry['status'].replace('_', ' ')}")
                         if entry.get("reason"):

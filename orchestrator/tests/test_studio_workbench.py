@@ -372,7 +372,8 @@ class StudioWorkbenchTests(unittest.TestCase):
 
     def test_direct_maya_resume_rebuilds_exact_approval_without_retyping(self):
         from studio_maya_bridge import make_response
-        from studio_maya_inbox import QUEUE_DIRECTORY, list_work_queue
+        from studio_maya_inbox import (QUEUE_DIRECTORY, REVIEW_VERSION, list_work_queue,
+                                       queue_review_name)
         from studio_work_order_ui import configured_scope
 
         with TemporaryDirectory() as directory:
@@ -469,6 +470,39 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(app.session_state["studio_maya_build"]["request"], original)
                 self.assertTrue(any(x.label == "Approved Maya response SHA-256" for x in app.text_input))
                 self.assertNotIn("result", app.session_state["studio_maya_build"])
+
+                # Seed controller receipt shape only; isolated execution is separately checked by CI.
+                def displayed_status():
+                    rows, invalid = list_work_queue(outbox, scope)
+                    self.assertEqual(invalid, 0)
+                    return {e["request_sha256"]: e for e in rows}[pin]
+                self.assertEqual(displayed_status()["review_status"], "not_recorded")
+                proof = {f"{name}_sha256": "a" * 64 for name in
+                         ("candidate", "builder_receipt", "capsule", "snapshot", "output")}
+                proof.update(version=REVIEW_VERSION, ticket_sha256=fingerprint(json.loads(raw)["ticket"]),
+                             status="ready_for_human_review", release_authorized=False)
+                receipt = queue / queue_review_name(pin)
+                sealed = {"proof": proof, "proof_sha256": fingerprint(proof)}
+                receipt.write_text(json.dumps(sealed))
+                receipt.chmod(0o600)
+                fresh = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                self.assertFalse(fresh.exception)
+                self.assertTrue(any("QA verified. Ready for human review, not release." in x.value
+                                    for x in fresh.caption))
+                self.assertEqual(displayed_status()["status"], "saved")
+                self.assertNotIn("studio_maya_build", fresh.session_state)
+                self.assertFalse(any(w.label == "Stage approved Maya response" for w in fresh.button))
+                receipt.write_text("{}")
+                fresh.run()
+                self.assertTrue(any("Saved QA evidence could not be verified." in x.value for x in fresh.warning))
+                self.assertFalse(any("QA verified." in x.value for x in fresh.caption))
+                receipt.write_text(json.dumps(sealed))
+                marker = repo / "checkout-has-changed.txt"
+                marker.write_text("not reviewed")
+                self.assertEqual(displayed_status()["review_status"], "unverified")
+                marker.unlink()
+                receipt.unlink()
+
                 response = make_response(original, f"diff --git a/{p} b/{p}\nnew file mode 100644\n"
                     f"--- /dev/null\n+++ b/{p}\n@@ -0,0 +1 @@\n+DIRECT_MAYA_TEST = True\n")
                 request_file = Path(directory) / "request.json"

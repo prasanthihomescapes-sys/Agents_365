@@ -361,6 +361,21 @@ def list_work_queue(root, scope):
                     require_prerequisites(root, scope, pin, ticket)
                 except QueueBlocked as exc:
                     entry.update(status="blocked", reason=str(exc))
+                else:
+                    # This is display evidence only: the queue status and resume gate do not change.
+                    try:
+                        queue_review(root, scope, pin, ticket)
+                    except FileNotFoundError:
+                        entry["review_status"] = "not_recorded"
+                    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                        entry["review_status"] = "unverified"
+                    else:
+                        try:
+                            require_live_request(Path(scope[0]), ticket["record"]["request"], pin)
+                        except (OSError, ValueError, TypeError, KeyError, RuntimeError, RecursionError):
+                            entry["review_status"] = "unverified"
+                        else:
+                            entry["review_status"] = "ready_for_human_review"
             entries.append(entry)
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             invalid += 1
