@@ -54,3 +54,27 @@ as a shared multi-tenant or redacted production audit store.
 
 User feedback, evaluation data and version promotion remain outside the live
 context loader. No automatic changes to skills, knowledge, policy, or grants.
+
+## Separate context from memory and business data
+
+The ontology is versioned and pinned to the task grant. It declares the root
+entity type, allowed relationship triples and which memory layers are relevant
+for the intent. The context resolver follows only authorized links, rechecks
+source tenant and subject, and caps graph depth, rows, and output size. It does
+not guess the customer or reuse previous agent conversation. Unknown or missing
+records stay explicit in the context and do not authorize an action.
+
+Business records and graph edges come from separate read ports from memory:
+
+- Episodic: tenant and entity scoped events or outcomes.
+- Semantic: tenant and entity scoped curated summaries and business knowledge.
+- Global: explicitly approved general reference material only, never tenant rows.
+- Context: a short-lived packet for one task with source versions and a digest;
+  not fed back into memory or authority automatically.
+
+Select both effective time and knowledge time, following the distinction between
+business and system time in [bitemporal data](https://www.ibm.com/docs/en/db2/12.1.x?topic=bt-querying).
+This reference implementation is ontology-first. Evaluate [BM25 lexical ranking](https://www.elastic.co/docs/reference/elasticsearch/index-settings/similarity)
+only inside the authorized evidence set for unstructured material; never use
+ranking to grant access or supplant exact graph links and temporal filters.
+No production index, CRM adapter, or automatic memory promotion is enabled.
