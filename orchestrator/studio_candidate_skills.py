@@ -10,6 +10,7 @@ from core import fingerprint
 from studio_application_gate import verify_contract
 from studio_builder_handoff import bounded_git
 from studio_packet_verify import object_pairs, reject_constant
+from studio_diff_review import authorization_evidence, authorization_path, review_routes
 from studio_delivery_skills import CHECKS as DELIVERY_CHECKS, SKILLS as DELIVERY_SKILLS, applies
 from studio_review_skills import SKILLS as REVIEW_SKILLS, docs, review
 from studio_verification_runner import snapshot_entries
@@ -124,6 +125,7 @@ def candidate_quality(record, packet, *, langgraph):
         return read[oid]
 
     results = []
+    routing = review_routes(scope["observed"])
     manifest = None
 
     def exists(path):
@@ -145,7 +147,12 @@ def candidate_quality(record, packet, *, langgraph):
             elif role in DELIVERY_CHECKS:
                 if not applies(role, path):
                     continue
-                outcome = DELIVERY_CHECKS[role](path, blob(row["before_blob"]), blob(row["after_blob"]))
+                before, after = blob(row["before_blob"]), blob(row["after_blob"])
+                outcome = DELIVERY_CHECKS[role](path, before, after)
+                if role == "security" and authorization_path(path):
+                    evidence = authorization_evidence(path, before, after)
+                    outcome["diff_review"] = evidence
+                    outcome["findings"].extend(evidence["findings"])
             elif role == "code_review" and path.endswith(".py"):
                 outcome = review(path, blob(row["before_blob"]), blob(row["after_blob"]))
             elif role == "docs" and path.lower().endswith(".md"):
@@ -174,6 +181,12 @@ def candidate_quality(record, packet, *, langgraph):
         raise ValueError("Candidate quality routing mode is missing.")
     if len(results) != len(SKILLS) or check(repo, packet, order, pin) != scope:
         raise ValueError("Candidate changed during staged-patch skills.")
-    return {"version": "studio-candidate-quality-v3", "candidate_sha256": scope["candidate_sha256"],
+    coverage = {(report["role"], file["path"], file["blob_oid"])
+                for report in results for file in report["files"]}
+    missing = [{"path": file["path"], "role": role} for file in routing["files"]
+               for role in file["required_roles"] if (role, file["path"], file["after_blob"]) not in coverage]
+    return {"version": "studio-candidate-quality-v4", "candidate_sha256": scope["candidate_sha256"],
             "builder_receipt_sha256": record["receipt_sha256"], "checks": results,
-            "blocks_qa": any(r["status"] == "failed" for r in results), "release_authorized": False}
+            "diff_review": {**routing, "route_sha256": fingerprint(routing), "missing": missing},
+            "blocks_qa": bool(missing) or any(r["status"] == "failed" for r in results),
+            "release_authorized": False}

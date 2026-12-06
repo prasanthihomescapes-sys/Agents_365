@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch as mock_patch
 
 from core import fingerprint
 from engineering_roles import normalize
@@ -81,6 +82,60 @@ class StudioCandidateSkillTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     candidate_quality(record, packet, langgraph=False)
 
+
+    def test_actual_auth_diff_adds_required_evidence_without_expanding_scope(self):
+        path = "orchestrator/auth.py"
+        baseline = "def permitted(active):\n    if not active:\n        return False\n    return True\n"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "source"
+            (repo / "orchestrator").mkdir(parents=True)
+            bounded_git(repo, "init", "--quiet")
+            bounded_git(repo, "remote", "add", "origin", "https://github.com/prasanthihomescapes-sys/Agents_365.git")
+            (repo / path).write_text(baseline)
+            (repo / "README.md").write_text("# README\n")
+            bounded_git(repo, "add", "--", path, "README.md")
+            bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "approved auth source")
+            # Intake explicitly does not identify this as security work.
+            packet = run_studio(root / "ledger", normalize("Python maintenance", "Maintenance",
+                "Update a small Python module.", "The agreed outcome remains unchanged."))
+            def candidate(allowed, after):
+                order = draft(repo, packet, fingerprint(packet), [allowed], 1800)
+                pin = order["work_order_sha256"]
+                child = prepare_builder(repo, packet, order["work_order"], pin, [allowed])
+                delta = f"diff --git a/{path} b/{path}\n" + "".join(difflib.unified_diff(
+                    baseline.splitlines(keepends=True), after.splitlines(keepends=True),
+                    fromfile=f"a/{path}", tofile=f"b/{path}"))
+                staged = stage_builder_patch(repo, root / "jobs", packet, order["work_order"], pin,
+                                             child["contract"], child["contract_sha256"], delta.encode())
+                return json.loads(prepare_record(packet, order, staged, pin, staged["receipt_sha256"]))
+
+            ok = candidate(path, baseline + "\n# Clarify the contract.\n")
+            local = candidate_quality(ok, packet, langgraph=False)
+            self.assertEqual(local, candidate_quality(ok, packet, langgraph=True))
+            route = local["diff_review"]
+            self.assertEqual(route["files"][0]["path"], path)
+            self.assertEqual(route["files"][0]["surfaces"], ["authorization"])
+            self.assertEqual(route["files"][0]["required_roles"], ["build_systems", "code_review", "security"])
+            self.assertFalse(route["missing"])
+            self.assertFalse(route["release_authorized"])
+            self.assertFalse(local["blocks_qa"])
+            security_file = next(row for row in local["checks"] if row["role"] == "security")["files"][0]
+            self.assertEqual(route["files"][0]["after_blob"], security_file["blob_oid"])
+            self.assertEqual(security_file["diff_review"]["removed_guard_count"], 0)
+            with mock_patch("studio_candidate_skills.review", return_value=None):
+                missing = candidate_quality(ok, packet, langgraph=True)
+                self.assertEqual(missing["diff_review"]["missing"], [{"path": path, "role": "code_review"}])
+                self.assertTrue(missing["blocks_qa"])
+
+            blocked = candidate(path, "def permitted(active):\n    return True\n")
+            quality = candidate_quality(blocked, packet, langgraph=True)
+            self.assertTrue(quality["blocks_qa"])
+            self.assertIn("authorization_denial_guard_changed_or_removed", json.dumps(quality["checks"]))
+            with self.assertRaises(ValueError):
+                candidate("README.md", baseline + "\n# Outside the approved scope.\n")
+            self.assertFalse(bounded_git(repo, "status", "--porcelain"))
 
     def test_four_defensive_tools_observe_changed_artifacts_without_executing(self):
         docker = "orchestrator/Dockerfile"

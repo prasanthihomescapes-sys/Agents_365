@@ -316,3 +316,17 @@ the exact output digest instead. The outbox keeps only the outcome and digests,
 not logs or secrets. An interrupted attempt or unreadable receipt blocks retries
 until investigated. A successful attempt is not rerun and its retry record is
 never treated as QA or release approval.
+
+### Add specialist checks from the staged diff
+
+Studio derives a review route from the already verified staged paths and Git blobs,
+not from intake labels or Builder claims. Python authorization paths require
+security, code review and build-system evidence. Container files, dependency locks
+and structured data also add path-specific checks. These requirements are additive:
+the baseline checks still run. A missing result for a routed role on the exact blob
+blocks independent QA; it does not expand the approved file scope.
+
+For recognized Python authorization paths, Security also checks for changed or
+removed denial guards before QA. This is a conservative static check, not an
+authorization audit. Intended guard changes require explicit review rather than
+silently passing the gate. No route or review result authorizes release.

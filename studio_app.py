@@ -254,6 +254,14 @@ def render_candidate_quality(quality, record, view):
             or quality["builder_receipt_sha256"] != record["receipt_sha256"]):
         st.warning("Candidate quality evidence unavailable. The QA handoff is blocked.")
         return False
+    routing = quality.get("diff_review")
+    if not routing:
+        st.warning("Diff-based review evidence is missing. QA is blocked.")
+        return False
+    for file in routing["files"]:
+        st.text(f"Diff review: {file['path']} → {', '.join(file['required_roles'])}")
+    for missing in routing["missing"]:
+        st.warning(f"Missing {missing['role']} review for {missing['path']}.")
     for report in quality["checks"]:
         st.text(f"{report['skill']}: {report['status'].replace('_', ' ')}")
         for entry in report["files"]:
