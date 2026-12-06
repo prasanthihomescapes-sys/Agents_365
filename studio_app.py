@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, REVISION_VERSION, VERSION, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
+from studio_packages.review_workbench import render_release_review
 from studio_packages.workbench import render_package_workflow
 from core import fingerprint
 from studio_build_brief import build_brief
@@ -48,8 +49,12 @@ BUILD_SECTION = "Build candidate"
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
 st.title("Agents_365 Studio")
 st.caption("Local workbench")
-workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up", "Build an agent"),
+workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up", "Build an agent", "Release Review"),
                     horizontal=True, key="studio_workflow")
+
+if workflow == "Release Review":
+    render_release_review()
+    st.stop()
 
 if workflow == "Build an agent":
     render_package_workflow()

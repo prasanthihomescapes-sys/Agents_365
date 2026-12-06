@@ -4,8 +4,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-import release_notes as notes
-import release_readiness as readiness
+if __package__:
+    from . import release_notes as notes, release_readiness as readiness
+else:
+    import release_notes as notes
+    import release_readiness as readiness
 
 RECIPE = "release-review@1"
 STEPS = (readiness.RECIPE, notes.RECIPE)
@@ -51,6 +54,10 @@ def review(contract, raw):
     }
 
 
+def render_report(value):
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="Local review evidence for one exact commit.")
@@ -60,7 +67,7 @@ def main():
         output = review(contract, notes.read(args.input))
     except (OSError, ValueError, TypeError, RecursionError):
         parser.exit(2, "Review blocked: invalid input, scope, or contract. No report produced.\n")
-    print(json.dumps(output, indent=2, sort_keys=True))
+    print(render_report(output).decode(), end="")
 
 
 if __name__ == "__main__":

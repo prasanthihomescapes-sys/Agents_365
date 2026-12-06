@@ -309,3 +309,14 @@ acknowledgement or request changes. The tool reproduces the report from the
 exact input and contract before emitting a receipt. A blocked report can only
 receive a request for changes. The receipt is unsigned, records a self-declared
 reviewer, and does not authorize a release or mutate Studio policy.
+
+### Run Release Review in Studio
+
+Choose **Release Review**, set the exact `owner/name` scope, and paste the local
+evidence JSON. A downloadable template shows the expected shape. Studio uses
+the same deterministic recipe and LangGraph planning gate as the portable ZIP.
+It displays the check states and notes, if available. Download the evidence
+bundle for the exact input, contract, report, and planning receipt. Record
+unsigned feedback in the same view and download its receipt separately.
+Editing the scope or evidence clears the old report and feedback from the view.
+This screen does not fetch live evidence, verify reviewer identity, or grant release.

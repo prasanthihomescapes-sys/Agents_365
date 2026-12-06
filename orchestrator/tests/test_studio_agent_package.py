@@ -107,6 +107,48 @@ class AgentPackageTests(unittest.TestCase):
             self.assertEqual(tests.returncode, 0, tests.stderr)
             self.assertIn("Ran 8 tests", tests.stderr)
 
+    def test_release_review_from_ui_and_invalidates_old_feedback(self):
+        app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
+        app.radio[0].set_value("Release Review").run()
+        repo = BRIEF[2]
+        candidate = "a" * 40
+        checks = [
+            {"name": name, "repository": repo, "head_sha": candidate,
+             "status": "completed", "conclusion": "success", "run_id": index}
+            for index, name in enumerate(("Orchestrator CI", "Studio Docker smoke", "Meeting-to-Action CI"), 1)
+        ]
+        evidence = {"repository": repo, "commit": candidate, "milestone": "Test candidate", "checks": checks,
+                    "changes": [{"commit": candidate, "summary": "Selected change.", "include": True}]}
+        app.text_input(key="review_repo").set_value(repo)
+        app.text_area(key="review_raw").set_value(json.dumps(evidence))
+        app.button(key="release_review_run").click().run()
+        self.assertFalse(app.exception)
+        self.assertIn("Draft ready", app.success[0].value)
+        run = app.session_state["studio_release_review_run"]
+        with ZipFile(io.BytesIO(run.download())) as bundle:
+            self.assertEqual(bundle.read("release-review.json"), run.report)
+            self.assertEqual(bundle.read("input.json"), json.dumps(evidence).encode())
+            self.assertEqual(len(json.loads(bundle.read("build_receipt.json"))["roles"]), 15)
+        app.text_input(key="review_feedback_reviewer").set_value("Fictional Reviewer")
+        app.selectbox(key="review_feedback_decision").set_value("acknowledge")
+        app.text_input(key="review_feedback_reason").set_value("Reviewed this exact draft.")
+        app.button(key="review_feedback_record").click().run()
+        receipt = json.loads(app.session_state["studio_release_review_feedback"])
+        self.assertEqual(receipt["report_sha256"], hashlib.sha256(run.report).hexdigest())
+        self.assertFalse(receipt["release_authorized"])
+        evidence["checks"].pop()
+        app.text_area(key="review_raw").set_value(json.dumps(evidence)).run()
+        self.assertNotIn("studio_release_review_feedback", app.session_state)
+        self.assertNotIn("studio_release_review_run", app.session_state)
+        app.button(key="release_review_run").click().run()
+        self.assertIn("evidence is incomplete", app.warning[0].value)
+        self.assertEqual(app.selectbox(key="review_feedback_decision").value, "request_changes")
+        self.assertEqual(app.text_input(key="review_feedback_reason").value, "")
+        app.text_input(key="review_repo").set_value("wrong/repo")
+        app.button(key="release_review_run").click().run()
+        self.assertTrue(app.error)
+        self.assertNotIn("studio_release_review_run", app.session_state)
+
     def test_recipe_switch_clears_old_download(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
         app.radio[0].set_value("Build an agent").run()
@@ -161,8 +203,15 @@ class AgentPackageTests(unittest.TestCase):
                         allowed |= {"release_readiness", "decision"}
                     if relative == "recipes/release_review_decision.py":
                         allowed |= {"agent", "release_notes"}
-                    self.assertEqual(node.level, 0)
-                    self.assertIn(node.module.split(".")[0], allowed)
+                    if node.level:
+                        self.assertEqual(node.level, 1)
+                        expected = {"recipes/release_review.py": {None},
+                                    "recipes/release_review_decision.py": {"release_review", "release_notes"}}
+                        self.assertIn(node.module, expected.get(relative, set()))
+                        if node.module is None:
+                            self.assertEqual({name.name for name in node.names}, {"release_notes", "release_readiness"})
+                    else:
+                        self.assertIn(node.module.split(".")[0], allowed)
         service = ast.parse((package / "service.py").read_text())
         imports = {node.module for node in ast.walk(service) if isinstance(node, ast.ImportFrom)}
         self.assertNotIn("streamlit", imports)

@@ -12,13 +12,18 @@ def doc(value):
     return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
 
 
-def build_archive(brief, planning, recipe):
-    scope = brief.repo
-    contract = {"agent": brief.name, "audience": brief.audience, "repository": scope,
+def contract_for(brief, recipe):
+    contract = {"agent": brief.name, "audience": brief.audience, "repository": brief.repo,
                 "recipe": recipe.id, "capabilities": ["read_explicit_local_input", "write_stdout"],
                 "approval": "human_review_required"}
     if recipe.components:
         contract["components"] = [recipe_id for recipe_id, _ in recipe.components]
+    return contract
+
+
+def build_archive(brief, planning, recipe):
+    scope = brief.repo
+    contract = contract_for(brief, recipe)
     skills = " + ".join(contract.get("components", [recipe.id]))
     readme = f"""# Studio agent export: {recipe.label}
 
@@ -64,6 +69,10 @@ The reviewer name is self-declared and the receipt is local and unsigned.
     files["build_receipt.json"] = doc(planning)
     files["manifest.json"] = doc({"recipe": recipe.id, "files": {n: sha256(b).hexdigest() for n, b in files.items()},
                                   "publication_authorized": False})
+    return zip_bytes(files)
+
+
+def zip_bytes(files):
     output = BytesIO()
     with ZipFile(output, "w") as archive:
         for name, data in sorted(files.items()):

@@ -4,8 +4,12 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from agent import review
-from release_notes import line, parse, read
+if __package__:
+    from .release_review import render_report, review
+    from .release_notes import line, parse, read
+else:
+    from agent import render_report, review
+    from release_notes import line, parse, read
 
 VERSION = "release-review-decision@1"
 
@@ -23,7 +27,7 @@ def record(contract_bytes, source_bytes, report_bytes, report_pin, reviewer, dec
     if report_pin != digest:
         raise ValueError("Report does not match the reviewer-supplied digest.")
     report = review(parse(contract_bytes), source_bytes)
-    expected = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()
+    expected = render_report(report)
     if report_bytes not in (expected, expected.replace(b"\n", b"\r\n")):
         raise ValueError("Report cannot be reproduced from this contract and input.")
     if decision not in ("acknowledge", "request_changes"):
