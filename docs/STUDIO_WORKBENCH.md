@@ -290,3 +290,15 @@ No credentials, network calls, provider spend, or release actions are used.
 
 CLI users can select `--recipe release-readiness@1` on the existing export
 command. Release Notes remains the default when the option is omitted.
+
+### Release Review v1
+
+Choose **Release Review v1** (CLI: `--recipe release-review@1`) to package both
+offline skills together. Supply one repository and candidate commit, CI run
+records, a milestone, and selected changes that include that exact candidate.
+The package runs Readiness first. Missing, stale, pending, or unsuccessful CI
+evidence stops Notes and produces a blocked report. If the selected changes do
+not include the candidate, no draft is returned. Otherwise the report contains
+both the CI assessment and a Markdown draft for one human review, with input
+and draft hashes. Source links are for human provenance checks, not independently
+verified by the package. This never approves or publishes a release.

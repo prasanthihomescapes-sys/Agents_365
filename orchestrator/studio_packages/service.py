@@ -24,11 +24,13 @@ class PackageBrief:
         return cls(line(name, 80), line(audience, 100), repository(repo), recipe_for(recipe_id))
 
     def requirements(self):
+        workflow = " then ".join(recipe_id for recipe_id, _ in self.recipe.components)
+        composition = f"Required skill order: {workflow}.\n" if workflow else ""
         return normalize(
             self.name, "New feature",
             f"Package a local {self.recipe.id} agent for {self.audience}, scoped to {self.repo}.",
             "Produce a standalone package with a versioned contract, example, and tests.\n"
-            f"{self.recipe.purpose}\n"
+            f"{self.recipe.purpose}\n{composition}"
             "Do not grant publication, repository mutation, network, or provider authority.",
             "Output a local ZIP only. No credentials, live models or release.",
         )
@@ -45,13 +47,16 @@ def plan_package(root, brief):
             or handoff["execution_authorized"] is not False
             or snapshot["verified_roles"] != list(ROLES)):
         raise ValueError("The verified plan cannot be used for this package.")
-    return {
+    evidence = {
         "version": "studio-package-planning-v1", "recipe": brief.recipe.id, "job_id": packet["job_id"],
         "review_packet_sha256": handoff["evidence"]["review_packet_sha256"],
         "role_receipt_sha256": snapshot["role_receipt_sha256"],
         "roles": list(ROLES), "acceptance_checklist": handoff["acceptance_checklist"],
         "independent_qa": "not_run", "publication_authorized": False,
     }
+    if brief.recipe.components:
+        evidence["components"] = [recipe_id for recipe_id, _ in brief.recipe.components]
+    return evidence
 
 
 def export_package(name, audience, repo, recipe_id=DEFAULT_RECIPE):

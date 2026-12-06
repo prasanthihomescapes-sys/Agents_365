@@ -35,3 +35,9 @@ selected recipe is included in the scoped requirements, control-plane receipt,
 runtime contract and archive manifest. The writer does not select recipes or
 grant capabilities. A new recipe supplies an offline runtime, example, and tests
 without adding another workflow graph.
+
+Release Review composes two already-versioned recipe modules, with their order
+declared in the fixed catalog, planning requirements, build receipt, and
+runtime contract. Its offline entry point sequences those skills for the
+user-supplied candidate; it adds no scheduler, role registry, or release gate
+authority. Both module files are covered by the ZIP manifest.

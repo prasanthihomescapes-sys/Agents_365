@@ -78,6 +78,35 @@ class AgentPackageTests(unittest.TestCase):
             self.assertEqual(tests.returncode, 0, tests.stderr)
             self.assertIn("Ran 6 tests", tests.stderr)
 
+    def test_review_workflow_export_includes_both_components(self):
+        app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
+        app.radio[0].set_value("Build an agent").run()
+        app.selectbox[0].set_value("release-review@1").run()
+        for field, value in zip(app.text_input, ("Release Review", *BRIEF[1:])):
+            field.set_value(value)
+        app.button[0].click().run()
+        self.assertFalse(app.exception)
+        package = app.session_state["studio_agent_package_file"]
+        with TemporaryDirectory() as directory, ZipFile(io.BytesIO(package)) as archive:
+            steps = ["release-readiness@1", "release-notes@1"]
+            for path in ("build_receipt.json", "contract.json"):
+                self.assertEqual(json.loads(archive.read(path))["components"], steps)
+            manifest = json.loads(archive.read("manifest.json"))
+            for path in ("release_readiness.py", "release_notes.py"):
+                self.assertEqual(manifest["files"][path], hashlib.sha256(archive.read(path)).hexdigest())
+            archive.extractall(directory)
+            run = subprocess.run([sys.executable, "-E", "-s", "agent.py", "example.json"], cwd=directory,
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            report = json.loads(run.stdout)
+            self.assertEqual(report["status"], "blocked")
+            self.assertEqual(report["steps"][1]["status"], "not_run")
+            self.assertFalse(report["release_authorized"])
+            tests = subprocess.run([sys.executable, "-E", "-s", "-m", "unittest", "-v"], cwd=directory,
+                                   capture_output=True, text=True, timeout=15)
+            self.assertEqual(tests.returncode, 0, tests.stderr)
+            self.assertIn("Ran 5 tests", tests.stderr)
+
     def test_recipe_switch_clears_old_download(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
         app.radio[0].set_value("Build an agent").run()
@@ -115,14 +144,20 @@ class AgentPackageTests(unittest.TestCase):
     def test_packaging_module_dependency_boundaries(self):
         package = ROOT / "orchestrator" / "studio_packages"
         for relative in ("archive.py", "recipes/release_notes.py", "recipes/release_notes_tests.py",
-                         "recipes/release_readiness.py", "recipes/release_readiness_tests.py"):
+                         "recipes/release_readiness.py", "recipes/release_readiness_tests.py",
+                         "recipes/release_review.py", "recipes/release_review_tests.py"):
             tree = ast.parse((package / relative).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
-                    self.assertTrue(all(n.name.split(".")[0] in sys.stdlib_module_names for n in node.names))
+                    allowed = sys.stdlib_module_names
+                    if relative == "recipes/release_review.py":
+                        allowed |= {"release_notes", "release_readiness"}
+                    self.assertTrue(all(n.name.split(".")[0] in allowed for n in node.names))
                 elif isinstance(node, ast.ImportFrom):
                     allowed = (sys.stdlib_module_names | {"agent"} if relative.endswith("_tests.py")
                                else sys.stdlib_module_names)
+                    if relative == "recipes/release_review_tests.py":
+                        allowed |= {"release_readiness"}
                     self.assertEqual(node.level, 0)
                     self.assertIn(node.module.split(".")[0], allowed)
         service = ast.parse((package / "service.py").read_text())
