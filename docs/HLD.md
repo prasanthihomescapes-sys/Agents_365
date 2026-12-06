@@ -54,3 +54,5 @@ Meeting extraction uses LangChain Core LCEL (ChatPromptTemplate, RunnableLambda,
 
 ## Maintenance navigation
 [CODEINDEX.md](CODEINDEX.md) maps implementation and residual blast radius. [JOB_DEMO.md](JOB_DEMO.md) illustrates LangChain inside LangGraph. The [ruleset guide](engineering/RULESET_SETUP.md) describes release protection; activation is separate from the versioned JSON proposal.
+
+The [Studio module map](STUDIO_MODULES.md) applies these approved boundaries to new Studio product features.

@@ -23,7 +23,8 @@ background worker.
 
 Choose **Build an agent**, enter an agent name, audience, and repository, then
 download the ZIP. Release Notes v1 includes its source, scope contract,
-example evidence, and tests. From the extracted directory, run
+example evidence, tests, and the existing LangGraph planning receipt. This is
+not an independent acceptance result. From the extracted directory, run
 `python -m unittest -v` and `python agent.py example.json`. The sample is fictional;
 use selected commits from your matching repository for a real draft. The agent
 does not fetch data, call a model, merge, publish, or send. Other agent recipes

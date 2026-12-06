@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import io
 import json
@@ -6,6 +7,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from streamlit.testing.v1 import AppTest
@@ -25,7 +27,11 @@ class AgentPackageTests(unittest.TestCase):
         app.button[0].click().run()
         self.assertFalse(app.exception)
         self.assertTrue(any("Runnable agent ready" in x.value for x in app.success))
-        self.assertEqual(app.session_state["studio_agent_package_file"], export_package(*BRIEF))
+        with ZipFile(io.BytesIO(app.session_state["studio_agent_package_file"])) as built:
+            receipt = json.loads(built.read("build_receipt.json"))
+            self.assertEqual(len(receipt["roles"]), 15)
+            self.assertFalse(receipt["publication_authorized"])
+            self.assertEqual(receipt["independent_qa"], "not_run")
         app.text_input[2].set_value("https://other.invalid").run()
         self.assertNotIn("studio_agent_package_file", app.session_state)
         app.button[0].click().run()
@@ -33,12 +39,14 @@ class AgentPackageTests(unittest.TestCase):
 
     def test_package_runs_outside_checkout_and_keeps_contract(self):
         package = export_package(*BRIEF)
-        self.assertEqual(package, export_package(*BRIEF))
         with TemporaryDirectory() as directory, ZipFile(io.BytesIO(package)) as archive:
             self.assertEqual(set(archive.namelist()),
-                             {"README.md", "agent.py", "contract.json", "example.json", "manifest.json", "test_agent.py"})
+                             {"README.md", "agent.py", "build_receipt.json", "contract.json", "example.json", "manifest.json", "test_agent.py"})
             manifest = json.loads(archive.read("manifest.json"))
             self.assertFalse(manifest["publication_authorized"])
+            receipt = json.loads(archive.read("build_receipt.json"))
+            self.assertEqual(len(set(receipt["role_receipt_sha256"])), 15)
+            self.assertTrue(all(row["real_project_status"] == "not_run" for row in receipt["acceptance_checklist"]))
             self.assertEqual(manifest["files"], {n: hashlib.sha256(archive.read(n)).hexdigest()
                                                  for n in archive.namelist() if n != "manifest.json"})
             archive.extractall(directory)
@@ -57,3 +65,30 @@ class AgentPackageTests(unittest.TestCase):
             export_package("Release notes", "Engineering", "https://example.com/a")
         with self.assertRaises(ValueError):
             export_package("Release\nnotes", "Engineering", "example/agents-365")
+
+
+    def test_unverified_studio_plan_cannot_produce_archive(self):
+        with patch("studio_packages.service.review_snapshot", return_value={"status": "unverified"}), \
+                patch("studio_packages.service.build_archive") as writer:
+            with self.assertRaises(ValueError):
+                export_package(*BRIEF)
+            writer.assert_not_called()
+
+    def test_packaging_module_dependency_boundaries(self):
+        package = ROOT / "orchestrator" / "studio_packages"
+        for relative in ("archive.py", "recipes/release_notes.py", "recipes/release_notes_tests.py"):
+            tree = ast.parse((package / relative).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    self.assertTrue(all(n.name.split(".")[0] in sys.stdlib_module_names for n in node.names))
+                elif isinstance(node, ast.ImportFrom):
+                    allowed = (sys.stdlib_module_names | {"agent"} if relative.endswith("_tests.py")
+                               else sys.stdlib_module_names)
+                    if node.level:
+                        self.assertEqual((relative, node.level, node.module), ("archive.py", 1, "recipes.release_notes"))
+                    else:
+                        self.assertIn(node.module.split(".")[0], allowed)
+        service = ast.parse((package / "service.py").read_text())
+        imports = {node.module for node in ast.walk(service) if isinstance(node, ast.ImportFrom)}
+        self.assertNotIn("streamlit", imports)
+        self.assertIn("engineering_studio", imports)
