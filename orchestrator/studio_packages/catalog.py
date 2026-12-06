@@ -17,6 +17,7 @@ class Recipe:
 
     example: Callable[[str], dict]
     components: tuple[tuple[str, str], ...] = ()
+    decision_tool: str | None = None
 
 
 def notes_example(repo):
@@ -53,7 +54,8 @@ RECIPES = MappingProxyType({
         "Assess exact-commit CI first, then draft selected notes for the same candidate only when the checklist is complete.",
         "Supply the exact candidate, CI records, and change records including the candidate itself.",
         "release-review.json", review_example, ((release_readiness.RECIPE, "release_readiness"),
-                                                (release_notes.RECIPE, "release_notes"))),
+                                                (release_notes.RECIPE, "release_notes")),
+        decision_tool="release_review_decision"),
 })
 
 

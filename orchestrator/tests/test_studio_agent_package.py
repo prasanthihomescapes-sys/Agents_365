@@ -92,7 +92,7 @@ class AgentPackageTests(unittest.TestCase):
             for path in ("build_receipt.json", "contract.json"):
                 self.assertEqual(json.loads(archive.read(path))["components"], steps)
             manifest = json.loads(archive.read("manifest.json"))
-            for path in ("release_readiness.py", "release_notes.py"):
+            for path in ("release_readiness.py", "release_notes.py", "decision.py"):
                 self.assertEqual(manifest["files"][path], hashlib.sha256(archive.read(path)).hexdigest())
             archive.extractall(directory)
             run = subprocess.run([sys.executable, "-E", "-s", "agent.py", "example.json"], cwd=directory,
@@ -105,7 +105,7 @@ class AgentPackageTests(unittest.TestCase):
             tests = subprocess.run([sys.executable, "-E", "-s", "-m", "unittest", "-v"], cwd=directory,
                                    capture_output=True, text=True, timeout=15)
             self.assertEqual(tests.returncode, 0, tests.stderr)
-            self.assertIn("Ran 5 tests", tests.stderr)
+            self.assertIn("Ran 8 tests", tests.stderr)
 
     def test_recipe_switch_clears_old_download(self):
         app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
@@ -145,7 +145,8 @@ class AgentPackageTests(unittest.TestCase):
         package = ROOT / "orchestrator" / "studio_packages"
         for relative in ("archive.py", "recipes/release_notes.py", "recipes/release_notes_tests.py",
                          "recipes/release_readiness.py", "recipes/release_readiness_tests.py",
-                         "recipes/release_review.py", "recipes/release_review_tests.py"):
+                         "recipes/release_review.py", "recipes/release_review_tests.py",
+                         "recipes/release_review_decision.py"):
             tree = ast.parse((package / relative).read_text())
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -157,7 +158,9 @@ class AgentPackageTests(unittest.TestCase):
                     allowed = (sys.stdlib_module_names | {"agent"} if relative.endswith("_tests.py")
                                else sys.stdlib_module_names)
                     if relative == "recipes/release_review_tests.py":
-                        allowed |= {"release_readiness"}
+                        allowed |= {"release_readiness", "decision"}
+                    if relative == "recipes/release_review_decision.py":
+                        allowed |= {"agent", "release_notes"}
                     self.assertEqual(node.level, 0)
                     self.assertIn(node.module.split(".")[0], allowed)
         service = ast.parse((package / "service.py").read_text())

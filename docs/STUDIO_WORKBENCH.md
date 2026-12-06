@@ -302,3 +302,10 @@ not include the candidate, no draft is returned. Otherwise the report contains
 both the CI assessment and a Markdown draft for one human review, with input
 and draft hashes. Source links are for human provenance checks, not independently
 verified by the package. This never approves or publishes a release.
+
+The Release Review ZIP also contains `decision.py`. After reading the JSON report,
+retain its SHA-256 and use the command in the exported README to record an
+acknowledgement or request changes. The tool reproduces the report from the
+exact input and contract before emitting a receipt. A blocked report can only
+receive a request for changes. The receipt is unsigned, records a self-declared
+reviewer, and does not authorize a release or mutate Studio policy.

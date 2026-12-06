@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from agent import STEPS, canonical, review
+from decision import record
 from release_readiness import REQUIRED
 
 
@@ -63,3 +64,34 @@ class ReviewTests(unittest.TestCase):
         self.contract["components"].reverse()
         with self.assertRaises(ValueError):
             self.result()
+
+    def decision(self, choice="acknowledge", report_edit=None, pin_edit=None, source_edit=None):
+        source = canonical(self.source)
+        report = (json.dumps(self.result(), indent=2, sort_keys=True) + "\n").encode()
+        if report_edit:
+            report = report_edit(report)
+        pin = pin_edit or sha256(report).hexdigest()
+        if source_edit:
+            source = source_edit(source)
+        return record(canonical(self.contract), source, report, pin, "Fictional reviewer", choice, "Sample feedback")
+
+    def test_decision_binds_report_without_granting_authority(self):
+        result = self.decision()
+        self.assertEqual(result, self.decision())
+        self.assertEqual(result["commit"], self.source["commit"])
+        self.assertEqual(result["reviewer_identity"], "self_declared_not_verified")
+        self.assertFalse(result["release_authorized"])
+
+    def test_decision_rejects_new_pin_for_tampered_report_and_wrong_input(self):
+        with self.assertRaises(ValueError):
+            self.decision(report_edit=lambda raw: raw.replace(b'"release_authorized": false', b'"release_authorized": true'))
+        with self.assertRaises(ValueError):
+            self.decision(pin_edit="0" * 64)
+        with self.assertRaises(ValueError):
+            self.decision(source_edit=lambda raw: raw + b" ")
+
+    def test_blocked_report_requires_request_for_changes(self):
+        self.source["checks"].pop()
+        with self.assertRaises(ValueError):
+            self.decision()
+        self.assertEqual(self.decision(choice="request_changes")["decision"], "request_changes")

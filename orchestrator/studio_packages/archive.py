@@ -44,6 +44,23 @@ they are not signatures or an approval.
     }
     for _, module in recipe.components:
         files[f"{module}.py"] = (ASSETS / f"{module}.py").read_bytes()
+    if recipe.decision_tool:
+        files["decision.py"] = (ASSETS / f"{recipe.decision_tool}.py").read_bytes()
+        files["README.md"] += b"""
+## Record feedback
+
+After reading the exact JSON report, retain its SHA-256 digest. Then run:
+
+```sh
+python decision.py --input your-input.json --report release-review.json \
+  --report-sha256 YOUR_RETAINED_DIGEST --reviewer YOUR_NAME \
+  --decision request_changes --reason "What should change" > decision.json
+```
+
+Use acknowledge for a reviewable draft only. It is not an approval. Input,
+contract, and report must reproduce the same result before a receipt is printed.
+The reviewer name is self-declared and the receipt is local and unsigned.
+"""
     files["build_receipt.json"] = doc(planning)
     files["manifest.json"] = doc({"recipe": recipe.id, "files": {n: sha256(b).hexdigest() for n, b in files.items()},
                                   "publication_authorized": False})
