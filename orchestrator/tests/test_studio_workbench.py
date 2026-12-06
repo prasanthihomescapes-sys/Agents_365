@@ -633,6 +633,42 @@ class StudioWorkbenchTests(unittest.TestCase):
                 self.assertEqual(bounded_git(repo, "status", "--porcelain"), b"")
                 self.assertEqual(app_file.read_bytes(), original)
 
+                from studio_verification_runner import prepare, snapshot_digest, snapshot_entries
+                from studio_work_order import check
+                packet = app.session_state["studio_result"]
+                candidate = Path(recorded["candidate_path"])
+                approved = prepare(candidate, packet, recorded["work_order"], recorded["work_order_sha256"],
+                                   "sha256:" + "1" * 64, "studio-unit")
+                capsule = approved["capsule"]
+                capsule_file = Path(directory) / "qa.json"
+                capsule_file.write_text(json.dumps(approved))
+                snapshot = snapshot_digest(snapshot_entries(
+                    candidate, check(candidate, packet, recorded["work_order"], recorded["work_order_sha256"])))
+                evidence = {"capsule_sha256": approved["capsule_sha256"], "snapshot_sha256": snapshot,
+                            "candidate_sha256": capsule["candidate_sha256"], "image_id": capsule["image_id"],
+                            "profile": "studio-unit", "runtime": "local_docker_only", "output_bytes": 1,
+                            "exit_code": 1, "output_sha256": "a" * 64, "failure_sha256": "f" * 64,
+                            "release_authorized": False, "test_suite_passed": False, "status": "verification_failed"}
+                qa_key = "studio_run_independent_qa"
+                with patch.dict(os.environ, {"AGENTS365_STUDIO_QA_CAPSULE": str(capsule_file),
+                                            "AGENTS365_STUDIO_QA_CAPSULE_SHA256": approved["capsule_sha256"]}), patch(
+                    "studio_team_qa.run", side_effect=(evidence, {**evidence, "output_sha256": "b" * 64}),
+                ) as engine:
+                    app.run()
+                    app.button(key=qa_key).click().run()
+                    self.assertEqual(app.button(key=qa_key).label, "Retry independent QA")
+                    app.button(key=qa_key).click().run()
+                    self.assertFalse(any(b.key == qa_key for b in app.button))
+                    self.assertTrue(any("failed twice" in w.value for w in app.warning))
+
+                    app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=45).run()
+                    next(w for w in app.text_input if w.label == "Saved Maya request SHA-256").set_value(request_pin)
+                    next(b for b in app.button if b.label == "Resume by request SHA-256").click().run()
+                    stage(pin)
+                    self.assertTrue(any("failed twice" in w.value for w in app.warning))
+                    self.assertFalse(any(b.key == qa_key for b in app.button))
+                    self.assertEqual(engine.call_count, 2)
+
     def test_repo_order_from_real_workbench_integrates_with_existing_builder_contract(self):
         with TemporaryDirectory() as directory:
             repo = Path(directory)

@@ -35,6 +35,8 @@ from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
 from studio_release_skills import review_handoff
 from studio_team_qa import load_capsule, ready_for_qa, run_candidate_qa
+from studio_qa_retry import finish as finish_qa_attempt, history as qa_retry_history, reserve as reserve_qa_attempt
+from studio_verification_runner import RunnerUnavailable
 from studio_work_order_ui import configured_scope, repository_order
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
@@ -289,15 +291,43 @@ def render_independent_qa(record, packet, replay, *, queue_context=None):
     if saved and saved[0] != run_id:
         st.session_state.pop(key, None)
         saved = None
-    if saved is None and st.button("Run independent QA", key="studio_run_independent_qa"):
+    retry_store = (queue_context[0], queue_context[1][0], run_id) if queue_context else None
+    retry = {}
+    if retry_store:
         try:
-            with st.spinner("Running fixed Studio tests in isolation…"):
-                result = run_candidate_qa(record, packet, replay, capsule, digest,
-                                          langgraph=replay["langgraph"])
+            retry = qa_retry_history(*retry_store)
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            st.error("QA did not complete. Verify the approved local Docker runner before retrying. No pass recorded.")
-            return
-        st.session_state[key] = saved = (run_id, result)
+            retry = {"blocked": "QA attempt history could not be verified. No repeat was started."}
+        if "blocked" in retry and not (saved and saved[1]["test_suite_passed"] is True):
+            st.warning(retry["blocked"])
+            if retry.get("output_sha256"):
+                st.text("Last failed output SHA-256: " + retry["output_sha256"])
+    attempt = None
+    can_run = saved is None or (retry_store and saved[1]["test_suite_passed"] is False)
+    if can_run and "blocked" not in retry:
+        label = "Retry independent QA" if retry.get("next", 1) > 1 else "Run independent QA"
+        if st.button(label, key="studio_run_independent_qa"):
+            try:
+                if retry_store:
+                    attempt = reserve_qa_attempt(*retry_store)
+                with st.spinner("Running fixed Studio tests in isolation…"):
+                    result = run_candidate_qa(record, packet, replay, capsule, digest,
+                                              langgraph=replay["langgraph"])
+            except RunnerUnavailable:
+                if attempt is not None:
+                    try:
+                        finish_qa_attempt(*retry_store, attempt, unavailable=True)
+                        decision = qa_retry_history(*retry_store)
+                        if "blocked" in decision:
+                            st.warning(decision["blocked"])
+                    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                        st.warning("QA outcome was not recorded. Another attempt is blocked.")
+                st.error("The local Docker runner was not available. No tests ran.")
+                return
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                st.error("QA did not complete. Check the approved runner and attempt history. No pass recorded.")
+                return
+            st.session_state[key] = saved = (run_id, result)
     if saved is None:
         return
     result = saved[1]
@@ -306,6 +336,16 @@ def render_independent_qa(record, packet, replay, *, queue_context=None):
                                  langgraph=replay["langgraph"])
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         handoff = None
+    if attempt is not None and handoff:
+        try:
+            finish_qa_attempt(*retry_store, attempt, result=result, handoff=handoff)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            st.session_state.pop(key, None)
+            st.warning("QA outcome could not be recorded. Another attempt is blocked.")
+            return
+        else:
+            if result["test_suite_passed"] is False:
+                st.rerun()  # Show the next explicit action or stop state, never run it.
     if not handoff or handoff["steps"]["operations"]["outcome"] != "reconciled":
         st.warning("QA evidence could not be reconciled with this candidate. Release review is blocked.")
         if handoff:

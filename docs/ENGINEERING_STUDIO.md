@@ -304,3 +304,15 @@ check. When the prerequisite is verified, the next ticket can be resumed explici
 This does not start a worker, change the source, extend the work order, or authorize
 staging or release. Use an owner-controlled outbox; these receipts are trusted local
 controller state, not signatures or portable approvals.
+
+### Stop non-converging local QA retries
+
+With the private local outbox configured, a Maya candidate's approved QA run has
+a durable attempt history. Studio does not retry automatically. The same failed
+unittest cases twice, three failed check attempts in total, or two confirmed
+pre-start Docker unavailability results stop further attempts for that approval.
+When a failing test cannot be identified from the fixed runner, Studio compares
+the exact output digest instead. The outbox keeps only the outcome and digests,
+not logs or secrets. An interrupted attempt or unreadable receipt blocks retries
+until investigated. A successful attempt is not rerun and its retry record is
+never treated as QA or release approval.

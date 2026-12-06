@@ -45,7 +45,8 @@ def ready_for_qa(record, packet, capsule, digest):
 def execute_qa(record, packet, capsule, digest):
     """Use the existing locked-down runner, never a host fallback or model-supplied command."""
     ready_for_qa(record, packet, capsule, digest)
-    result = run(Path(record["candidate_path"]), packet, record["work_order"], capsule, digest)
+    result = run(Path(record["candidate_path"]), packet, record["work_order"], capsule, digest,
+                 failure_evidence=True)
     need(result["capsule_sha256"] == digest and result["candidate_sha256"] == capsule["candidate_sha256"]
          and result["release_authorized"] is False, "QA result does not match the staged candidate.")
     return {"builder_receipt_sha256": record["receipt_sha256"], **result}

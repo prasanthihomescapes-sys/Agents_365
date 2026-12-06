@@ -199,14 +199,29 @@ def docker_args(snapshot, image, name, profile):
     ]
 
 
+FAILED_CASE = re.compile(rb"^(FAIL|ERROR): (test_[A-Za-z0-9_]+) \(([A-Za-z0-9_.]+)\)", re.MULTILINE)
+
+
+def failure_fingerprint(output):
+    """Compare failing unittest cases without depending on timing or keeping log text."""
+    cases = sorted(set(FAILED_CASE.findall(output)))
+    return hashlib.sha256(repr(cases).encode("ascii")).hexdigest() if cases else None
+
+
+class RunnerUnavailable(RunnerError):
+    """The required runner was missing before any candidate execution."""
+
+
 class DockerRunner:
-    def __init__(self, private_home):
+    def __init__(self, private_home, *, failure_evidence=False):
+        self.failure_evidence = failure_evidence
         binary = shutil.which("docker", path=SYSTEM_PATH)
         try:
             available = stat.S_ISSOCK(DOCKER_SOCKET.stat().st_mode)
         except OSError:
             available = False
-        require(binary and available, "Isolated runner unavailable: local Docker socket and CLI are required.")
+        if not (binary and available):
+            raise RunnerUnavailable("Isolated runner unavailable: local Docker socket and CLI are required.")
         self.prefix = [binary, "--host", f"unix://{DOCKER_SOCKET}"]
         self.env = {"PATH": SYSTEM_PATH, "HOME": str(private_home), "DOCKER_CONFIG": str(private_home),
                     "LC_ALL": "C"}
@@ -238,6 +253,7 @@ class DockerRunner:
         args = docker_args(snapshot, image, name, profile)
         deadline = time.monotonic() + timeout
         digest, size = hashlib.sha256(), 0
+        observed = bytearray() if profile == "studio-unit" and self.failure_evidence else None
         try:
             with subprocess.Popen([*self.prefix, *args], env=self.env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
@@ -254,6 +270,8 @@ class DockerRunner:
                             size += len(data)
                             require(size <= MAX_OUTPUT, "Verification output exceeded its limit.")
                             digest.update(data)
+                            if observed is not None:
+                                observed.extend(data)
                     status = proc.wait(timeout=max(0.01, deadline - time.monotonic()))
                 except BaseException:
                     if proc.poll() is None:
@@ -264,10 +282,13 @@ class DockerRunner:
         finally:
             self.cleanup(name)
         require(status not in (125, 126, 127), "Isolated runner, image, or fixed entry point could not start.")
-        return {"exit_code": status, "output_sha256": digest.hexdigest(), "output_bytes": size}
+        result = {"exit_code": status, "output_sha256": digest.hexdigest(), "output_bytes": size}
+        if status != 0 and observed is not None and (pin := failure_fingerprint(observed)) is not None:
+            result["failure_sha256"] = pin
+        return result
 
 
-def run(repo, packet, order, capsule, approved_capsule, *, backend=None):
+def run(repo, packet, order, capsule, approved_capsule, *, backend=None, failure_evidence=False):
     require(is_digest(approved_capsule) and isinstance(capsule, dict), "A trusted capsule digest is required.")
     require(hmac.compare_digest(approved_capsule, fingerprint(capsule)), "Approved capsule digest does not match.")
     require(set(capsule) == {"policy", "policy_sha256", "profile", "image_id", "work_order_sha256",
@@ -278,7 +299,7 @@ def run(repo, packet, order, capsule, approved_capsule, *, backend=None):
     require(scope["candidate_sha256"] == capsule["candidate_sha256"], "Candidate changed before export.")
     with tempfile.TemporaryDirectory(prefix="agents365-verify-") as directory:
         private = Path(directory)
-        runner = backend if backend is not None else DockerRunner(private)
+        runner = backend if backend is not None else DockerRunner(private, failure_evidence=failure_evidence)
         runner.ensure_image(capsule["image_id"])
         snapshot = private / "snapshot"
         tree_digest = export(repo, snapshot, scope)
