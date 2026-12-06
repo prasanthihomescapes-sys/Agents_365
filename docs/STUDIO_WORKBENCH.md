@@ -15,9 +15,19 @@ The meeting path is a functional preview, not a transcript upload or a live
 model feature. It cannot send email, schedule meetings, or write back to an
 external application. No LangSmith trace is uploaded. The engineering review
 accepts a brief but does not edit or release a real repository from this screen.
-Both views keep their outputs separate in each browser session. Changes to
+The views keep their outputs separate in each browser session. Changes to
 the engineering timeline reflect the SQLite role receipts, not an autonomous
 background worker.
+
+## Build a runnable agent
+
+Choose **Build an agent**, enter an agent name, audience, and repository, then
+download the ZIP. Release Notes v1 includes its source, scope contract,
+example evidence, and tests. From the extracted directory, run
+`python -m unittest -v` and `python agent.py example.json`. The sample is fictional;
+use selected commits from your matching repository for a real draft. The agent
+does not fetch data, call a model, merge, publish, or send. Other agent recipes
+are not available in this version.
 
 The portfolio [case study and CI instructions](PORTFOLIO_LANGGRAPH_LANGSMITH.md)
 describe how both routes are evaluated. This workbench is local, not a

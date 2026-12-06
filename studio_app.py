@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "orchestrator"))
 from engineering_roles import CATALOG, DATA_TYPE, REVISION_VERSION, VERSION, WORK_TYPES, normalize
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
+from studio_agent_package import export_package
 from core import fingerprint
 from studio_build_brief import build_brief
 from studio_builder_handoff import prepare_builder
@@ -47,8 +48,35 @@ BUILD_SECTION = "Build candidate"
 st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="🛠️", layout="centered")
 st.title("Agents_365 Studio")
 st.caption("Local workbench")
-workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up"),
+workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up", "Build an agent"),
                     horizontal=True, key="studio_workflow")
+
+if workflow == "Build an agent":
+    st.subheader("Build an agent")
+    st.caption("Release Notes v1 turns selected commits into a draft. No login, model API, or publication.")
+    with st.container():
+        package_name = st.text_input("Agent name", max_chars=80)
+        package_audience = st.text_input("Audience", max_chars=100)
+        package_repo = st.text_input("Repository (owner/name)", max_chars=140)
+        package_submit = st.button("Build runnable agent", type="primary")
+    package_brief = (package_name, package_audience, package_repo)
+    if st.session_state.get("studio_agent_package_brief") != package_brief:
+        st.session_state.pop("studio_agent_package_file", None)
+    if package_submit:
+        try:
+            file = export_package(*package_brief)
+        except (OSError, ValueError):
+            st.session_state.pop("studio_agent_package_file", None)
+            st.error("Package not built. Check the name, audience, and repository.")
+        else:
+            st.session_state.studio_agent_package_brief = package_brief
+            st.session_state.studio_agent_package_file = file
+    if file := st.session_state.get("studio_agent_package_file"):
+        st.success("Runnable agent ready. Includes a contract, example and tests.")
+        st.download_button("Download agent ZIP", file, file_name="studio-release-notes-agent.zip",
+                           mime="application/zip")
+        st.code("python -m unittest -v\npython agent.py example.json", language="bash")
+    st.stop()
 
 if workflow == "Meeting follow-up":
     st.subheader("Meeting follow-up")
