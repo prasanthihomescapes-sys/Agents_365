@@ -427,16 +427,31 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     first_pin = fingerprint(request)
     need(save_resume(outbox, packet, handoff, scope, order)["request"] == request,
          "Queue changed the first worker request.")
-    followup = normalize("Check the human review label", "Maintenance",
-        "After the build label is verified, check that staging and release review remain distinct in Studio.",
-        "Review the wording used for staged candidates and separately authorized release.",
-        "Approved file studio_app.py only; no provider call or release.")
+    followup = normalize("Name the human review step explicitly", "Maintenance",
+        "After the build label is verified, clarify who reviews a candidate by naming the human review step.",
+        "Change only BUILD_SECTION to 'Build candidate for human review'.\nDo not introduce release approval.",
+        "Approved file studio_app.py only; independent candidate on the same pinned base; no provider or release.")
     next_packet = run_studio(plan_root, followup, langgraph=True)
     next_brief = build_brief(next_packet, review_snapshot(plan_root, next_packet["job_id"]))
     next_order = repository_order(next_packet, next_brief, scope)
     next_request = save_resume(outbox, next_packet, next_brief, scope, next_order,
                                depends_on=first_pin)["request"]
     next_pin = fingerprint(next_request)
+    next_order_pin = next_order["work_order_sha256"]
+    next_child = prepare_builder(pinned, next_packet, next_order["work_order"], next_order_pin, [APP])
+    next_child_pin = next_child["contract_sha256"]
+    label = "Build candidate for human review"
+    next_edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate", "replacement": label}
+    next_args = (outbox, pinned, next_packet, next_order, next_child, next_order_pin, next_child_pin,
+                 next_request, next_edit)
+
+    def assert_worker_blocked():
+        try:
+            run_literal_worker(*next_args, queue_required=True)
+        except QueueBlocked:
+            need(not (outbox / ("worker-" + next_pin + ".json")).exists(), "Blocked worker wrote a draft.")
+            return
+        raise RuntimeError("Dependent worker started without verified QA.")
 
     def assert_blocked():
         # Read from disk without any active session; manual digest must not bypass the gate.
@@ -450,6 +465,7 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
         raise RuntimeError("Dependent ticket was resumed without verified QA.")
 
     assert_blocked()
+    assert_worker_blocked()
     edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate",
             "replacement": "Build review candidate"}
     args = (outbox, pinned, packet, order, child, order_pin, child_pin, request, edit)
@@ -522,6 +538,55 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     need(not git(pinned, "status", "--porcelain") and not (outbox / ("worker-" + next_pin + ".json")).exists(),
          "Unlock changed the source or started the next worker.")
     report["dependent_queue"].update(status="unblocked_after_verified_qa", proof_sha256=sha256(exact_proof).hexdigest())
+
+    # Dependencies order work; they do not transfer write authority or apply either patch to source.
+    next_authored = run_literal_worker(*next_args, queue_required=True)
+    need(run_literal_worker(*next_args, queue_required=True) == {**next_authored, "reused": True}
+         and not next_authored["reused"] and not next_authored["staging_authorized"]
+         and not next_authored["release_authorized"] and not next_authored["provider_called"],
+         "Dependent authoring was not bounded or idempotent.")
+    next_response_pin = next_authored["response_sha256"]
+    next_response = read_queued_response(outbox, pinned, next_request, next_response_pin)
+    original = git(pinned, "show", f"HEAD:{APP}").decode()
+    before = 'BUILD_SECTION = "Build candidate"\n'
+    need(original.count(before) == 1, "Follow-up baseline changed.")
+    expected_patch = diff(APP, original, original.replace(before, f"BUILD_SECTION = {label!r}\n", 1))
+    need(next_response["patch"] == expected_patch and next_authored["patch_sha256"] != WORKER_PATCH,
+         "Dependent ticket did not author exactly its own scoped patch.")
+    next_staged = stage_response(pinned, root / "worker-ticket-jobs", next_packet, next_order, next_child,
+                                 next_order_pin, next_child_pin, next_request, next_response, next_response_pin,
+                                 langgraph=True)
+    next_record = next_staged["review_record"]
+    next_candidate = next_record["receipt"]["candidate_sha256"]
+    need(next_candidate != WORKER_CANDIDATE
+         and next_record["receipt"]["patch_sha256"] == next_authored["patch_sha256"]
+         and not next_staged["quality"]["blocks_qa"], "Dependent candidate evidence did not reconcile.")
+    next_cap = prepare(Path(next_record["candidate_path"]), next_packet, next_record["work_order"],
+                       next_order_pin, image_id, "studio-unit")
+    next_capsule, next_cap_pin = next_cap["capsule"], next_cap["capsule_sha256"]
+    next_run = ready_for_qa(next_record, next_packet, next_capsule, next_cap_pin)
+    next_qa = run_candidate_qa(next_record, next_packet, next_staged, next_capsule, next_cap_pin, langgraph=True)
+    next_release = review_handoff(next_record, next_packet, next_staged, next_capsule, next_cap_pin,
+                                   next_qa, next_run, langgraph=True)
+    next_roles = {r["role"] for r in next_staged["team"]["steps"]}
+    next_roles.update(r["role"] for r in next_staged["quality"]["checks"])
+    next_roles.update(next_release["steps"])
+    next_roles.add("qa")
+    need(next_qa["test_suite_passed"] is True and next_qa["candidate_sha256"] == next_candidate
+         and next_qa["snapshot_sha256"] != qa["snapshot_sha256"]
+         and next_roles == set(ROLES) and next_release["status"] == "ready_for_human_review"
+         and next_release["release_authorized"] is False,
+         "Dependent candidate did not independently reach human review.")
+    need(save_queue_review(outbox, scope, next_request, next_record, next_packet, next_staged,
+                           next_capsule, next_cap_pin, next_qa, next_run), "Second queue receipt was not saved.")
+    next_receipt = outbox / QUEUE_DIRECTORY / queue_review_name(next_pin)
+    need(not git(pinned, "status", "--porcelain"), "The dependent workflow changed the pinned checkout.")
+    report["dependent_queue"]["followup"] = {
+        "status": next_release["status"], "observed_roles": sorted(next_roles),
+        "candidate_sha256": next_candidate, "patch_sha256": next_authored["patch_sha256"],
+        "snapshot_sha256": next_qa["snapshot_sha256"], "receipt_sha256": sha256(next_receipt.read_bytes()).hexdigest(),
+        "release_authorized": False,
+    }
     return {**report, "status": release["status"], "isolated_qa": qa, "release_review": release}
 
 
@@ -640,6 +705,11 @@ def main():
         print("Maya expiry QA snapshot:", expiry["isolated_qa"]["snapshot_sha256"])
     worker = result["offline_worker_ticket"]
     print("Studio dependency queue proof:", worker["dependent_queue"]["status"])
+    if followup := worker["dependent_queue"].get("followup"):
+        print(f"Studio dependent ticket: {len(followup['observed_roles'])}/15 observed ({followup['status']})",
+              followup["candidate_sha256"], followup["patch_sha256"])
+        print("Studio dependent QA snapshot:", followup["snapshot_sha256"])
+        print("Studio dependent queue receipt:", followup["receipt_sha256"])
     print(f"Offline worker ticket proof: {len(worker['observed_roles'])}/15 observed ({worker['status']})",
           worker["candidate_sha256"], worker["patch_sha256"])
     if worker.get("isolated_qa"):

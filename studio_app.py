@@ -591,7 +591,7 @@ def parse_maya_response(text, uploaded):
     return response
 
 
-def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request):
+def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request, *, queue_required=False):
     refs = request["context"]["evidence"]["base_source_refs"]
     if not outbox or len(refs) != 1 or refs[0]["state"] != "tracked_at_base" or not refs[0]["path"].endswith(".py"):
         return
@@ -619,7 +619,9 @@ def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, c
             edit = {"path": path, "name": name, "previous": json.loads(previous, parse_constant=reject_constant),
                     "replacement": json.loads(replacement, parse_constant=reject_constant)}
             result = run_literal_worker(outbox, Path(repo), packet, order, child, order_pin, child_pin,
-                                        request, edit)
+                                        request, edit, queue_required=queue_required)
+        except QueueBlocked as exc:
+            st.warning(str(exc))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
             st.warning("Local worker blocked. Check the unchanged source, scoped constant and both JSON values.")
         else:
@@ -714,7 +716,8 @@ def render_maya_handoff(packet, repository, handoff):
         else:
             st.success("The exact request is already available for local pickup." if reused
                        else "The approved request is ready for local pickup. No coding tool was started.")
-    render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request)
+    render_local_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin, request,
+                                queue_required=saved.get("dependency_bound", False))
     st.caption("The coding tool can use local pickup or the downloaded request. "
                "Select a response source and enter its separately reviewed digest.")
     ready = {"repo": Path(repo), "jobs": Path(private_session_root()) / "maya-jobs",
