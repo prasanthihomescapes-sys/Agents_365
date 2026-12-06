@@ -1,0 +1,56 @@
+# Agents_365 portable harness: first executable slice
+
+The existing LangGraph Studio remains the control plane. The offline reference
+entry point verifies its existing planning ledger, then demonstrates one A2A
+message and one OKF concept using a deliberately narrow in-process adapter.
+A plan is not execution permission; the local test host supplies a separate
+grant for a fixed, read-only inspection.
+
+```sh
+PYTHONPATH=orchestrator python -m agent_harness.demo
+PYTHONPATH=orchestrator python -m unittest discover -s orchestrator/tests -p test_agent_harness.py -v
+```
+
+| Boundary | Contract or policy |
+|---|---|
+| Model adapter | Typed inspection port; deterministic reference adapter and substitute tested against the same output contract. No SDK credentials or calls. |
+| OKF | [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) concept producer: Markdown, YAML frontmatter with `type`, `title`. Strict reader accepts this producer profile only. Digest required; body remains inert data. |
+| A2A | [A2A 1.0.0](https://a2a-protocol.org/v1.0.0/specification/) SendMessage JSON shape with one JSON data part. Exact version, operation, and payload keys; no HTTP server, Agent Card, task endpoint, file fetching, or streaming. |
+| Authorization | Host-supplied principal and tenant, exact task, skill and knowledge digest, grant expires within 15 minutes. Wire cannot grant scope. Unknown operations fail closed. |
+| Evidence | Reply binds selected adapter and input, knowledge and output digests. No release or connector authority. Receipts are unsigned and may be retained in the local task journal. |
+
+These controls address selected [OWASP agentic risks](https://genai.owasp.org/top-10-for-agentic-applications-2026/)
+around tool misuse, privilege abuse, knowledge poisoning and agent communication.
+This is not OWASP certification or full A2A/OKF conformance. JSON/Markdown
+interfaces are language-neutral; the reference implementation is Python.
+
+Before any live endpoint: verified workload identity, tenant-bound grants with
+revocation, egress allowlists and timeouts, production-grade idempotency and redacted audit,
+pinned signed Agent Card/discovery policy, and conformance tests with an external
+alternate-language client. Provider integration must pass the same output and
+scope gates, plus budget limits and model evaluation. No live traffic is enabled
+by this slice.
+
+## Task-local context and state
+
+`Journal.dispatch` is the harness entry point for hosts. Requests cannot select
+prior conversation context or grant themselves permissions. The trusted host
+supplies a short-lived task binding and a pinned skill version and planning
+digest. The dispatcher checks the binding before touching state, rechecks it
+after acquiring the transaction lock, and calls the tenant/task/pin-aware
+knowledge source only on a new authorized execution. The general knowledge
+format remains separate from the versioned inspector and per-task journal.
+The smoke uses synthetic knowledge, not user profiles or past conversations.
+
+The SQLite reference journal serializes local dispatch. An exact authorized
+replay returns the committed bytes even after reopen without calling the
+adapter or loading knowledge; conflicting reuse is denied. Failure or expiry
+before commit rolls back the receipt. SQLite cannot make arbitrary external
+side effects atomic, so this path only supports the offline read-only skill.
+No parallel execution is enabled. Production parent/child and upstream/downstream
+interlocks must receive verified LangGraph tickets before concurrent work is
+allowed. The local journal stores bounded response metadata; do not treat it
+as a shared multi-tenant or redacted production audit store.
+
+User feedback, evaluation data and version promotion remain outside the live
+context loader. No automatic changes to skills, knowledge, policy, or grants.
