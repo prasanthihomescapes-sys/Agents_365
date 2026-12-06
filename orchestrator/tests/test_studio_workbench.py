@@ -968,6 +968,8 @@ class StudioWorkbenchTests(unittest.TestCase):
                                return_value={**template, "status": "verification_passed", "test_suite_passed": True, "exit_code": 0}):
                         app.button(key=qa_key).click().run()
                     self.assertTrue(any("Independent Studio test suite passed" in x.value for x in app.success))
+                    self.assertTrue(any("Acceptance is not demonstrated" in x.value for x in app.warning))
+                    self.assertTrue(any("AC-01: No evidence supplied" in x.value for x in app.text))
                     result = app.session_state["studio_qa_result"][1]
                     self.assertEqual(record["receipt_sha256"], result["builder_receipt_sha256"])
                     self.assertIs(result["release_authorized"], False)

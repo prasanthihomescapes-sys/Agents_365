@@ -330,3 +330,20 @@ For recognized Python authorization paths, Security also checks for changed or
 removed denial guards before QA. This is a conservative static check, not an
 authorization audit. Intended guard changes require explicit review rather than
 silently passing the gate. No route or review result authorizes release.
+
+### Review each acceptance criterion against the staged candidate
+
+After independent QA reconciles the staged candidate, localhost Studio shows each
+original acceptance criterion separately. A passing suite leaves a criterion
+**No evidence supplied** until there is an operator-pinned check for that exact
+requirement and candidate. This review is separate from technical readiness.
+
+Use **Download staged acceptance template** to get the candidate, snapshot,
+Builder receipt, QA capsule and QA output digests. Fill in the relevant CI
+source, commit and observed checks; omit rows without evidence. Set
+`AGENTS365_STAGED_ACCEPTANCE_RECORD` to the local record path and
+`AGENTS365_STAGED_ACCEPTANCE_SHA256` to its independently retained SHA-256.
+Studio checks that every row matches the approved requirement and live QA
+binding; stale, edited or mismatched records apply no outcomes. The operator
+vouches for the cited external CI because Studio does not fetch or run it here.
+This screen does not confer acceptance or release authority.

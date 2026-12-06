@@ -98,9 +98,10 @@ class StudioCandidateSkillTests(unittest.TestCase):
             bounded_git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                         "commit", "-qm", "approved auth source")
             # Intake explicitly does not identify this as security work.
-            packet = run_studio(root / "ledger", normalize("Python maintenance", "Maintenance",
-                "Update a small Python module.", "The agreed outcome remains unchanged."))
-            def candidate(allowed, after):
+            def candidate(allowed, after, title):
+                # Distinct tickets, not two patches on the same approved child contract.
+                packet = run_studio(root / "ledger", normalize(title, "Maintenance",
+                    "Update a small Python module.", "The agreed outcome remains unchanged."))
                 order = draft(repo, packet, fingerprint(packet), [allowed], 1800)
                 pin = order["work_order_sha256"]
                 child = prepare_builder(repo, packet, order["work_order"], pin, [allowed])
@@ -109,9 +110,9 @@ class StudioCandidateSkillTests(unittest.TestCase):
                     fromfile=f"a/{path}", tofile=f"b/{path}"))
                 staged = stage_builder_patch(repo, root / "jobs", packet, order["work_order"], pin,
                                              child["contract"], child["contract_sha256"], delta.encode())
-                return json.loads(prepare_record(packet, order, staged, pin, staged["receipt_sha256"]))
+                return json.loads(prepare_record(packet, order, staged, pin, staged["receipt_sha256"])), packet
 
-            ok = candidate(path, baseline + "\n# Clarify the contract.\n")
+            ok, packet = candidate(path, baseline + "\n# Clarify the contract.\n", "Python maintenance")
             local = candidate_quality(ok, packet, langgraph=False)
             self.assertEqual(local, candidate_quality(ok, packet, langgraph=True))
             route = local["diff_review"]
@@ -129,12 +130,12 @@ class StudioCandidateSkillTests(unittest.TestCase):
                 self.assertEqual(missing["diff_review"]["missing"], [{"path": path, "role": "code_review"}])
                 self.assertTrue(missing["blocks_qa"])
 
-            blocked = candidate(path, "def permitted(active):\n    return True\n")
-            quality = candidate_quality(blocked, packet, langgraph=True)
+            blocked, blocked_packet = candidate(path, "def permitted(active):\n    return True\n", "Check rejected change")
+            quality = candidate_quality(blocked, blocked_packet, langgraph=True)
             self.assertTrue(quality["blocks_qa"])
             self.assertIn("authorization_denial_guard_changed_or_removed", json.dumps(quality["checks"]))
             with self.assertRaises(ValueError):
-                candidate("README.md", baseline + "\n# Outside the approved scope.\n")
+                candidate("README.md", baseline + "\n# Outside the approved scope.\n", "Check denied scope")
             self.assertFalse(bounded_git(repo, "status", "--porcelain"))
 
     def test_four_defensive_tools_observe_changed_artifacts_without_executing(self):

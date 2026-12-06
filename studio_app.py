@@ -34,6 +34,7 @@ from studio_review_feedback import (
 from studio_revision_evidence import build_report, witness
 from studio_run_status import review_snapshot
 from studio_release_skills import review_handoff
+from studio_staged_acceptance import staged_acceptance_view
 from studio_team_qa import load_capsule, ready_for_qa, run_candidate_qa
 from studio_qa_retry import finish as finish_qa_attempt, history as qa_retry_history, reserve as reserve_qa_attempt
 from studio_verification_runner import RunnerUnavailable
@@ -277,6 +278,33 @@ def render_candidate_quality(quality, record, view):
     return True
 
 
+def render_staged_acceptance(record, packet, handoff, result):
+    st.subheader("Evidence by acceptance criterion")
+    if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
+        st.caption("Candidate-bound acceptance review is available only on localhost.")
+        return
+    try:
+        summary = staged_acceptance_view(record, packet, handoff, result,
+            os.environ.get("AGENTS365_STAGED_ACCEPTANCE_RECORD"), os.environ.get("AGENTS365_STAGED_ACCEPTANCE_SHA256"))
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        st.warning("Acceptance could not be evaluated from the current candidate and QA evidence.")
+        return
+    if summary["status"] == "unverifiable":
+        st.warning("The acceptance record could not be verified for this exact candidate and QA run.")
+    for row in summary["criteria"]:
+        st.text(f"{row['id']}: {OUTCOME_LABELS[row['outcome']]} | {row['requirement']}")
+        if row.get("check"):
+            st.text(f"Operator-recorded check: {row['check']}")
+    if summary["evidence"]:
+        st.link_button("Open operator-recorded CI evidence", summary["evidence"]["source_url"])
+    if not summary["all_criteria_evidenced_as_passed"]:
+        st.warning("Acceptance is not demonstrated. A suite pass does not fill missing criteria.")
+    else:
+        st.caption("Each criterion has an operator-pinned pass record. A human must still decide acceptance.")
+    st.download_button("Download staged acceptance template", json.dumps(summary["template"], indent=2),
+                       file_name="agents365-staged-acceptance-template.json", mime="application/json", on_click="ignore")
+
+
 def render_independent_qa(record, packet, replay, *, queue_context=None):
     st.subheader("Independent QA")
     key = "studio_qa_result"
@@ -381,6 +409,7 @@ def render_independent_qa(record, packet, replay, *, queue_context=None):
                     st.caption("Verified QA recorded for dependent tickets. No ticket was started.")
     else:
         st.warning("Candidate not ready for human release review.")
+    render_staged_acceptance(record, packet, handoff, result)
     st.caption("This result does not approve release.")
     st.download_button("Download QA result", json.dumps(result, indent=2),
                        file_name="agents365-qa-result.json", mime="application/json", on_click="ignore")
