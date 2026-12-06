@@ -1,4 +1,5 @@
 """Local Streamlit adapter for evidence, a review report, and unsigned feedback."""
+from hashlib import sha256
 import json
 
 import streamlit as st
@@ -7,6 +8,7 @@ from .archive import doc
 from .catalog import recipe_for
 from .recipes.release_notes import LIMIT, repository
 from .recipes.release_review import RECIPE
+from .review_resume import MAX_BUNDLE, resume_review
 from .review_session import run_review
 
 RUN = "studio_release_review_run"
@@ -33,17 +35,30 @@ def render_release_review():
         else:
             st.download_button("Download evidence template", doc(recipe_for(RECIPE).example(scope)),
                                "review-evidence-template.json", mime="application/json")
-    raw = st.text_area("Paste evidence JSON", max_chars=LIMIT, key="review_raw",
-                       help="Include repository, exact commit, milestone, changes and CI checks.")
-    current = (repo, raw)
+    mode = st.radio("Evidence source", ("Paste JSON", "Open a bundle"), horizontal=True, key="review_mode")
+    if mode == "Paste JSON":
+        raw = st.text_area("Paste evidence JSON", max_chars=LIMIT, key="review_raw",
+                           help="Include repository, exact commit, milestone, changes and CI checks.")
+        current = (repo, mode, raw)
+        submit = st.button("Run release review", type="primary", key="release_review_run")
+    else:
+        supplied = st.file_uploader("Review evidence bundle", type="zip", key="review_bundle")
+        bundle = supplied.getvalue() if supplied is not None and supplied.size <= MAX_BUNDLE else b""
+        pin = st.text_input("Expected report SHA-256", max_chars=64, key="review_bundle_pin",
+                            help="Use the digest retained separately by the person who provided the bundle.")
+        current = (repo, mode, sha256(bundle).hexdigest(), pin)
+        submit = st.button("Reopen review", type="primary", key="release_review_reopen")
     if st.session_state.get(INPUT) != current:
         clear_review()
-    if st.button("Run release review", type="primary", key="release_review_run"):
+    if submit:
         clear_review()
         try:
-            run = run_review(repo, raw.encode())
+            run = run_review(repo, raw.encode()) if mode == "Paste JSON" else resume_review(repo, bundle, pin)
         except (OSError, ValueError, RuntimeError, RecursionError):
-            st.error("Review could not be verified. Check the evidence JSON and repository scope.")
+            if mode == "Paste JSON":
+                st.error("Review could not be verified. Check the evidence JSON and repository scope.")
+            else:
+                st.error("Bundle could not be verified. Check the original report digest, scope and evidence ZIP.")
         else:
             st.session_state[RUN] = run
             st.session_state[INPUT] = current
@@ -63,6 +78,7 @@ def render_release_review():
         st.text(f"{check['name']}: {check['state'].replace('_', ' ')}")
     if report["release_notes_markdown"]:
         st.code(report["release_notes_markdown"], language="markdown")
+    st.code(f"Report SHA-256: {run.report_digest}", language=None)
     st.caption("Reported CI records still need independent source verification.")
     st.download_button("Download review evidence and report", run.download(), "release-review-evidence.zip",
                        mime="application/zip")

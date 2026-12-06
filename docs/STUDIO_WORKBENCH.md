@@ -320,3 +320,11 @@ bundle for the exact input, contract, report, and planning receipt. Record
 unsigned feedback in the same view and download its receipt separately.
 Editing the scope or evidence clears the old report and feedback from the view.
 This screen does not fetch live evidence, verify reviewer identity, or grant release.
+
+To hand off the review, download its evidence ZIP and keep the displayed
+report SHA-256 separately. The next reviewer chooses **Open a bundle**, enters
+the exact repository scope and retained report digest, and selects the ZIP.
+Studio reproduces the report from the supplied input, rejects scope or digest
+mismatches, and creates a fresh planning receipt. The included receipt is not
+trusted or imported. A matching digest proves byte identity, not reviewer identity
+or independently verified CI.
