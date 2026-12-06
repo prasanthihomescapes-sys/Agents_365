@@ -22,6 +22,7 @@ from studio_maya_inbox import (
     publish_pickup, read_queued_response, read_resume, save_outbox, save_queue_review,
     save_resume, verify_resume,
 )
+from studio_local_dispatch import launch_dispatch
 from studio_maya_local_worker import recover_literal_worker, run_literal_worker
 from studio_packet_verify import object_pairs, reject_constant
 from studio_candidate_preview import inspect_record, preview as candidate_preview
@@ -599,6 +600,7 @@ def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, c
     with st.expander("Run a bounded local coding task"):
         st.caption("This offline worker drafts one change to an existing Python constant. It does not stage the patch.")
         st.text(f"Approved worker file: {path}")
+        st.caption("The separate worker requires a saved queue ticket. It runs locally without an API call.")
         if st.button("Recover saved local worker draft", key="studio_recover_worker_" + order_pin):
             try:
                 restored = recover_literal_worker(outbox, Path(repo), request)
@@ -613,13 +615,17 @@ def render_local_literal_worker(outbox, repo, packet, order, child, order_pin, c
             previous = st.text_input("Existing value (JSON literal)", max_chars=1600)
             replacement = st.text_input("Replacement value (JSON literal)", max_chars=1600)
             run = st.form_submit_button("Approve this exact edit and run local worker")
-        if not run:
+            separate = st.form_submit_button("Approve and start separate local worker")
+        if not (run or separate):
             return
         try:
             edit = {"path": path, "name": name, "previous": json.loads(previous, parse_constant=reject_constant),
                     "replacement": json.loads(replacement, parse_constant=reject_constant)}
-            result = run_literal_worker(outbox, Path(repo), packet, order, child, order_pin, child_pin,
-                                        request, edit, queue_required=queue_required)
+            if separate:
+                result = launch_dispatch(outbox, Path(repo), packet, order, child, order_pin, child_pin, request, edit)
+            else:
+                result = run_literal_worker(outbox, Path(repo), packet, order, child, order_pin, child_pin,
+                                            request, edit, queue_required=queue_required)
         except QueueBlocked as exc:
             st.warning(str(exc))
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):

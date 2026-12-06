@@ -611,18 +611,44 @@ class StudioWorkbenchTests(unittest.TestCase):
                 request = app.session_state["studio_maya_build"]["request"]
                 request_pin = fingerprint(request)
 
-                def run_edit(old, new, name="BUILD_SECTION"):
+                def run_edit(old, new, name="BUILD_SECTION", *, dispatch=False):
                     for label, value in (("Python constant name", name), ("Existing value (JSON literal)", old),
                                          ("Replacement value (JSON literal)", new)):
                         next(w for w in app.text_input if w.label == label).set_value(value)
-                    next(b for b in app.button if b.label == "Approve this exact edit and run local worker").click().run()
+                    label = ("Approve and start separate local worker" if dispatch
+                             else "Approve this exact edit and run local worker")
+                    next(b for b in app.button if b.label == label).click().run()
                     self.assertFalse(app.exception)
                 run_edit('"Wrong value"', '"Build pilot candidate"')
                 self.assertTrue(any("Local worker blocked" in w.value for w in app.warning))
                 self.assertFalse(list(outbox.glob("worker-*.json")))
-                run_edit('"Build candidate"', '"Build pilot candidate"')
+                run_edit('"Build candidate"', '"Build pilot candidate"', dispatch=True)
                 self.assertTrue(any("Nothing was staged" in w.value for w in app.success))
+                self.assertTrue(any("local_subprocess" in w.value for w in app.json))
                 [saved] = list(outbox.glob("worker-*.json"))
+                dispatch_file = outbox / f"dispatch-{request_pin}.json"
+                record = dispatch_file.read_bytes()
+                digest = json.loads(record)["dispatch_sha256"]
+                from studio_maya_inbox import QUEUE_DIRECTORY
+                remove_queue = outbox / QUEUE_DIRECTORY / f"resume-{request_pin}.json"
+                shell = [sys.executable, str(ROOT / "orchestrator/studio_local_dispatch.py"),
+                         "--repo", str(repo), "--outbox", str(outbox), "--request-sha256", request_pin]
+                def replay(expected):
+                    return subprocess.run([*shell, "--dispatch-sha256", expected],
+                                          capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(replay("0" * 64).returncode, 0)
+                dispatch_file.write_text("{}")
+                self.assertNotEqual(replay(digest).returncode, 0)
+                dispatch_file.write_bytes(record)
+                parked = remove_queue.with_name("." + remove_queue.name)
+                remove_queue.rename(parked)
+                try:
+                    self.assertNotEqual(replay(digest).returncode, 0)
+                finally:
+                    parked.rename(remove_queue)
+                reused = replay(digest)
+                self.assertEqual(reused.returncode, 0, reused.stderr)
+                self.assertTrue(json.loads(reused.stdout)["reused"])
                 response = json.loads(saved.read_text())["draft"]["response"]
                 pin = fingerprint(response)
                 self.assertEqual(saved.name, f"worker-{request_pin}.json")

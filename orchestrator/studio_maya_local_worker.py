@@ -16,7 +16,12 @@ def run_literal_worker(outbox, repo, packet, order, child, order_pin, child_pin,
     require_live_request(repo, expected, request_pin)
     scope = (str(Path(repo).resolve()), tuple(expected["context"]["authority"]["allow_paths"]))
     check_queue_request(outbox, scope, request_pin, required=queue_required)
-    contract = child["contract"]
+    return author_literal(outbox, repo, expected, edit)
+
+
+def author_literal(outbox, repo, expected, edit):
+    """Pure scoped authoring after the caller verifies request and queue authority."""
+    contract = {"context": expected["context"]}
     plan = edit_plan(edit, contract)
     try:
         prior = worker_draft(outbox, repo, expected)
