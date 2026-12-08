@@ -1,4 +1,4 @@
-# Agents_365 portable harness: first executable slice
+# Agents_365 portable harness: offline execution and evidence
 
 The existing LangGraph Studio remains the control plane. The offline reference
 entry point verifies its existing planning ledger, then demonstrates one A2A
@@ -8,7 +8,8 @@ grant for a fixed, read-only inspection.
 
 ```sh
 PYTHONPATH=orchestrator python -m agent_harness.demo
-PYTHONPATH=orchestrator python -m unittest discover -s orchestrator/tests -p test_agent_harness.py -v
+PYTHONPATH=orchestrator python -m agent_harness.workflow_demo --source-commit "$(git rev-parse HEAD)"
+PYTHONPATH=orchestrator python -m unittest discover -s orchestrator/tests -p 'test_agent_harness*.py' -v
 ```
 
 | Boundary | Contract or policy |
@@ -41,16 +42,43 @@ after acquiring the transaction lock, and calls the tenant/task/pin-aware
 knowledge source only on a new authorized execution. The general knowledge
 format remains separate from the versioned inspector and per-task journal.
 The smoke uses synthetic knowledge, not user profiles or past conversations.
+The context-enabled skill `inspect-knowledge@2` requires a separate context grant
+with the same task, principal and tenant, plus exact read scope and two time
+selectors. It passes canonical context to the inspector only on a new
+authorized dispatch. The receipt binds ontology, context and source versions
+without persisting raw fact or memory text. Replaying with different context
+scope or timestamps is rejected.
 
 The SQLite reference journal serializes local dispatch. An exact authorized
 replay returns the committed bytes even after reopen without calling the
 adapter or loading knowledge; conflicting reuse is denied. Failure or expiry
 before commit rolls back the receipt. SQLite cannot make arbitrary external
 side effects atomic, so this path only supports the offline read-only skill.
-No parallel execution is enabled. Production parent/child and upstream/downstream
-interlocks must receive verified LangGraph tickets before concurrent work is
-allowed. The local journal stores bounded response metadata; do not treat it
-as a shared multi-tenant or redacted production audit store.
+The local journal stores bounded response metadata; do not treat it as a
+shared multi-tenant or redacted production audit store.
+
+## End-to-end graph and evaluation
+
+The synthetic demo verifies the 15-role Studio **planning** ledger, then runs a
+separate three-node **execution** graph: a parent reference inspection, a
+dependent record inspection, and a scoped review that requires both receipts.
+LangGraph schedules from a host-pinned manifest. Every node requires its own
+lease; a separate, expiring graph permit cannot come from a planning receipt.
+The journal reserves one manifest per tenant/run across restarts. Downstream
+request IDs bind exact predecessor receipt digests. The demo reopens
+the SQLite journal and verifies byte-identical replay without rereading sources
+or invoking agents again. The local journal serializes commits even when
+independent graph nodes are eligible together; this is not a distributed queue.
+
+This is a harness wiring test, not the separate three-application-agent proof.
+
+The evaluation bridge compares an independently pinned, declared reference case
+against its canonical journal output using the existing Studio scorecard.
+The demo scores the predeclared root case; the downstream case demonstrates
+context and lineage, not model quality. Cost and baseline remain explicitly
+unmeasured/not supplied. The evaluation cannot authorize routing, promotion, or
+release; those decisions remain with the existing human approval gates. No
+LangSmith upload, paid inference, or external data access is needed.
 
 User feedback, evaluation data and version promotion remain outside the live
 context loader. No automatic changes to skills, knowledge, policy, or grants.

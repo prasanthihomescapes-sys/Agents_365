@@ -32,4 +32,5 @@ The executive workflow uses LangChain LCEL for prompts, transport and structured
 - [Recruiter demo with framework illustration](docs/JOB_DEMO.md)
 - [Code index, dependency graphs and blast radius](docs/CODEINDEX.md)
 - [High-level design](docs/HLD.md)
+- [Offline agent execution harness and three-node proof](docs/agent-harness/README.md)
 - [Main branch ruleset and import instructions](docs/engineering/RULESET_SETUP.md)

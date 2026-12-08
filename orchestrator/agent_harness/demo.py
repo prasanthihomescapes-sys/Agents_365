@@ -17,7 +17,7 @@ from .runtime import MetadataInspector
 from .transaction import SKILL_VERSION, Journal, TaskBinding
 
 
-def smoke():
+def _reviewed_plan():
     req = normalize("Offline interoperability smoke", "New feature",
                     "Inspect one pinned local OKF concept through a restricted A2A handoff.",
                     "A2A payload cannot grant authority. An exact task-scoped local grant is required.",
@@ -31,6 +31,11 @@ def smoke():
         if (snapshot["verified_roles"] != list(ROLES) or handoff["mode"] != "draft_project_plan"
                 or handoff["execution_authorized"] is not False or handoff["release_authorized"] is not False):
             raise Blocked("studio_plan_unverified")
+    return packet, snapshot, handoff
+
+
+def smoke():
+    packet, snapshot, handoff = _reviewed_plan()
     knowledge = concept("Reference", "Offline example", "# Synthetic knowledge\nNo connector is used.\n")
     pin = sha256(knowledge).hexdigest()
     task, skill = packet["job_id"], "inspect-knowledge"

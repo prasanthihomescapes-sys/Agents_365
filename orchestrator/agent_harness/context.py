@@ -118,7 +118,10 @@ def _fact(row):
             "data": row.text}
 
 
-def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_known_at, now, business, memory):
+def authorize_context(*, principal, tenant, task, root, ontology, grant, effective_at, as_known_at, now):
+    """Check the host's context scope without reading a data or memory port."""
+    if type(ontology) is not Ontology or type(root) is not Ref:
+        raise Blocked("missing_context_binding")
     for value in (principal, tenant, task, ontology.version, ontology.intent, ontology.root_kind):
         identifier(value)
     root.checked()
@@ -134,12 +137,26 @@ def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_
             or len(ontology.layers) != len(set(ontology.layers)) or len(ontology.relations) > 32):
         raise Blocked("context_scope_mismatch")
 
-    rules = set(ontology.relations)
-    for rule in rules:
+    for subject in grant.entities:
+        if type(subject) is not Ref:
+            raise Blocked("invalid_context_entity")
+        subject.checked()
+    for rule in ontology.relations:
         if len(rule) != 3:
             raise Blocked("invalid_ontology_rule")
         for key in rule:
             identifier(key)
+
+
+def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_known_at, now, business, memory, before_read=None):
+    authorize_context(principal=principal, tenant=tenant, task=task, root=root, ontology=ontology,
+                      grant=grant, effective_at=effective_at, as_known_at=as_known_at, now=now)
+    def read_port(reader, **kwargs):
+        if before_read is not None:
+            before_read()
+        return _limited(reader(**kwargs))
+
+    rules = set(ontology.relations)
     queue = deque([(root, 0)])
     visited, facts, edges = set(), [], []
     while queue:
@@ -147,7 +164,7 @@ def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_
         if subject in visited:
             continue
         visited.add(subject)
-        for fact in _limited(business.facts(tenant=tenant, subject=subject)):
+        for fact in read_port(business.facts, tenant=tenant, subject=subject):
             if (type(fact) is not Fact or fact.tenant != tenant or fact.subject != subject
                     or fact.approved_public_reference):
                 raise Blocked("business_source_scope_mismatch")
@@ -156,7 +173,7 @@ def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_
         relations = frozenset(r for kind, r, _ in rules if kind == subject.kind)
         if depth >= 3 or not relations:
             continue
-        for edge in _limited(business.outgoing(tenant=tenant, subject=subject, relations=relations)):
+        for edge in read_port(business.outgoing, tenant=tenant, subject=subject, relations=relations):
             if (type(edge) is not Edge or edge.tenant != tenant or edge.origin != subject
                     or (subject.kind, edge.relation, edge.target.kind) not in rules):
                 raise Blocked("graph_source_scope_mismatch")
@@ -174,7 +191,7 @@ def resolve(*, principal, tenant, task, root, ontology, grant, effective_at, as_
         scope = None if shared else tenant
         subjects = frozenset() if shared else frozenset(visited)
         recalled[layer] = []
-        for fact in _limited(memory.recall(layer=layer, tenant=scope, subjects=subjects, intent=ontology.intent)):
+        for fact in read_port(memory.recall, layer=layer, tenant=scope, subjects=subjects, intent=ontology.intent):
             if (type(fact) is not Fact or fact.tenant != scope
                     or (shared and (fact.subject is not None or fact.approved_public_reference is not True))
                     or (not shared and (fact.subject not in subjects or fact.approved_public_reference))):
