@@ -46,6 +46,13 @@ jobs:
         run: |
           python scripts/studio_campaign_dogfood.py --output "$RUNNER_TEMP/studio-campaign-team.json" \
             --bundle "$RUNNER_TEMP/studio-campaign-team.zip"
+      - name: Verify two-session Studio operator pilot
+        env:
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: |
+          python scripts/studio_operator_pilot.py --output "$RUNNER_TEMP/studio-operator-pilot.json" \
+            --bundle "$RUNNER_TEMP/studio-operator-pilot.zip"
       - name: Isolated PostgreSQL rollback
         run: |
           set -o pipefail
@@ -110,6 +117,8 @@ jobs:
             ${{ runner.temp }}/agents365-harness-proof.json
             ${{ runner.temp }}/studio-campaign-team.json
             ${{ runner.temp }}/studio-campaign-team.zip
+            ${{ runner.temp }}/studio-operator-pilot.json
+            ${{ runner.temp }}/studio-operator-pilot.zip
             ${{ runner.temp }}/agents365-postgres-rehearsal.json
             ${{ runner.temp }}/studio-docker-unit.json
             ${{ runner.temp }}/studio-team-dogfood.json

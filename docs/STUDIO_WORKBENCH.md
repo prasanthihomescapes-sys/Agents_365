@@ -430,3 +430,6 @@ The tool reruns the local workflow and refuses edited reports, changed inputs,
 or blocked drafts. Repeating the same feedback produces the same receipt;
 the receipt is unsigned, the reviewer name is self-declared, and nothing is
 sent, published, or approved.
+
+For a complete intake-to-second-session walkthrough and acceptance evidence,
+see the [local operator pilot](STUDIO_OPERATOR_PILOT.md).
