@@ -398,10 +398,13 @@ WORKER_CANDIDATE = "9a1e58ba67e687b250d55af78581eb60545b238c9dec7bdcf892a1dfefc2
 def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     """Re-author, screen and independently test the worker's original real repo edit."""
     from studio_maya_inbox import (
-        QUEUE_DIRECTORY, QueueBlocked, list_work_queue, queue_review_name, read_queued_response,
+        QUEUE_DIRECTORY, QueueBlocked, list_work_queue, publish_pickup, queue_review, queue_review_name, read_queued_response,
         read_resume, save_queue_review, save_resume,
     )
     from studio_maya_local_worker import run_literal_worker
+    from studio_product_adapters import LITERAL, deliver_assignment, prepare_assignment
+    from studio_product_intake import intake_receipt
+    from studio_product_lineage import verify_lineage
     from studio_work_order_ui import repository_order
 
     pinned = root / "worker-ticket-source"
@@ -414,7 +417,10 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
         "Change the build section label to 'Build review candidate' so reviewers know it is not a release.",
         "Change only the existing BUILD_SECTION string.\nKeep staged patch review and release approval separate.",
         "Approved file studio_app.py only; no provider call or release.")
+    requirements_pin = fingerprint(ticket)
     packet = run_studio(plan_root, ticket, langgraph=True)
+    intake = intake_receipt(plan_root, packet, requirements_sha256=requirements_pin)
+    need(intake["status"] == "ready_for_build_review", "The adapter brief did not pass intake.")
     handoff = build_brief(packet, review_snapshot(plan_root, packet["job_id"]))
     order = repository_order(packet, handoff, (str(pinned), (APP,)))
     order_pin = order["work_order_sha256"]
@@ -468,11 +474,14 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     assert_worker_blocked()
     edit = {"path": APP, "name": "BUILD_SECTION", "previous": "Build candidate",
             "replacement": "Build review candidate"}
-    args = (outbox, pinned, packet, order, child, order_pin, child_pin, request, edit)
-    authored = run_literal_worker(*args)
-    replayed = run_literal_worker(*args)
+    publish_pickup(outbox, pinned, packet, order, child, order_pin, child_pin, request)
+    adapter_args = (outbox, pinned, scope, first_pin)
+    assignment = prepare_assignment(*adapter_args, LITERAL, edit=edit)
+    assignment_pin = fingerprint(assignment)
+    authored = deliver_assignment(*adapter_args, assignment, assignment_pin, edit=edit)
+    replayed = deliver_assignment(*adapter_args, assignment, assignment_pin, edit=edit)
     need(authored["status"] == "queued_unapproved" and authored["patch_sha256"] == WORKER_PATCH
-         and authored["worker_skill"] == LOCAL_SKILL and not authored["reused"]
+         and authored["route"] == LITERAL and not authored["reused"]
          and not authored["staging_authorized"] and not authored["release_authorized"]
          and not authored["provider_called"] and replayed == {**authored, "reused": True},
          "Offline worker output or idempotence does not match the original proof.")
@@ -505,6 +514,12 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     assert_blocked()  # A real, screened staged patch is still not verified QA.
     report["dependent_queue"] = {"status": "blocked_without_qa", "prerequisite": first_pin,
                                  "dependent": next_pin, "release_authorized": False}
+    lineage_args = dict(requirements_pin=requirements_pin, intake=intake, order=order, request=request,
+                        assignment=assignment, proposal=authored, response=response, record=record, observed=observed)
+    absent = verify_lineage(**lineage_args)
+    need(absent["status"] == "blocked" and absent["errors"] == []
+         and "docker_qa" in absent["missing"], "Lineage accepted missing Docker evidence or lost its earlier chain.")
+    report["single_brief_lineage"] = absent
     if candidate_only:
         return report
     cap = prepare(Path(record["candidate_path"]), packet, record["work_order"], order_pin, image_id, "studio-unit")
@@ -530,6 +545,16 @@ def prove_worker_ticket(root, source, plan_root, image_id, *, candidate_only):
     need(save_queue_review(*qa_args, qa, run_id), "Verified prerequisite evidence was not saved.")
     receipt = outbox / QUEUE_DIRECTORY / queue_review_name(first_pin)
     exact_proof = receipt.read_bytes()
+    ticket_row = read_resume(outbox, scope, first_pin)
+    queue_proof = queue_review(outbox, scope, first_pin, ticket_row)
+    complete = verify_lineage(**lineage_args, qa=qa, review=release, queue_proof=queue_proof)
+    wrong_candidate = verify_lineage(**lineage_args, qa={**qa, "candidate_sha256": "0" * 64},
+                                     review=release, queue_proof=queue_proof)
+    need(complete["status"] == "ready_for_human_review" and complete["release_authorized"] is False
+         and wrong_candidate["status"] == "blocked"
+         and "qa_does_not_match_candidate" in wrong_candidate["errors"],
+         "One-brief lineage did not pass, or passed against another candidate.")
+    report["single_brief_lineage"] = complete
     receipt.write_text("{}")
     assert_blocked()
     receipt.write_bytes(exact_proof)
@@ -704,6 +729,7 @@ def main():
     if expiry.get("isolated_qa"):
         print("Maya expiry QA snapshot:", expiry["isolated_qa"]["snapshot_sha256"])
     worker = result["offline_worker_ticket"]
+    print("Studio single-brief lineage:", json.dumps(worker["single_brief_lineage"], sort_keys=True))
     print("Studio dependency queue proof:", worker["dependent_queue"]["status"])
     if followup := worker["dependent_queue"].get("followup"):
         print(f"Studio dependent ticket: {len(followup['observed_roles'])}/15 observed ({followup['status']})",

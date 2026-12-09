@@ -345,3 +345,16 @@ business-specific agent team and demonstrate one complete synthetic workflow;
 then validate tenant isolation, live credentials, spend controls and operational
 rollback in an approved environment. A passing local workflow does not show
 that those stages have passed.
+
+### One-brief evidence in CI
+
+The Studio team CI report includes `offline_worker_ticket.single_brief_lineage`.
+It follows one approved synthetic brief on the pinned checkout through the
+actual LangGraph intake, the versioned offline literal adapter, separately
+pinned staging, and Docker QA for the exact staged candidate. The final report
+binds the original requirements, queued response, candidate, QA snapshot and
+ticket review proof. The proposal and review artifacts do not confer approval.
+Candidate-only rehearsal declares Docker and review evidence missing; the full
+run also checks that evidence for a different candidate cannot pass. This is
+an offline self-build proof, not a production release or an application-agent
+team demo.
