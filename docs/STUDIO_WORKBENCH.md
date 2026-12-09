@@ -402,6 +402,17 @@ format, or build clears the draft and feedback. Leaving the workflow also
 clears them. The upload option requires Studio to bind to localhost; use
 only fictional or non-sensitive records in this pilot.
 
+### Reopen a review across local sessions
+
+After preparing a brief, select **Save review for another session** and keep
+the displayed **Review file SHA-256** separately. The review file contains the
+original source evidence, so keep it local and use only non-sensitive records.
+In a fresh localhost Workbench session, select **Reopen Campaign Review**,
+choose the file, paste the retained digest, and select **Verify and reopen
+review**. Studio validates the original contract and reproduces the exact
+draft before showing it. You do not need to rebuild the agent. Past feedback
+is not imported; unsigned receipts remain separate. Nothing is approved.
+
 ### Record campaign feedback from a ZIP
 
 Save the exact output of the agent as `campaign-brief.json` and retain its
