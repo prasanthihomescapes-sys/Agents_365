@@ -73,3 +73,49 @@ class CampaignTeamTests(unittest.TestCase):
                 self.assertEqual(report["status"], status)
                 self.assertEqual(report["attempts"], attempts)
                 self.assertIsNone(report["draft"])
+
+    def test_csv_produces_the_same_cited_draft_but_distinct_input_evidence(self):
+        from hashlib import sha256
+
+        raw = (ROOT / "example.csv").read_bytes()
+        spreadsheet = agent.run(self.contract, raw, source_format="csv")
+        original = self.run_case()
+        self.assertEqual(spreadsheet["draft"], original["draft"])
+        self.assertEqual(spreadsheet["review_history"], original["review_history"])
+        self.assertEqual(spreadsheet["source_adapter"], "campaign.csv@1")
+        self.assertEqual(original["source_adapter"], "campaign.json@1")
+        self.assertEqual(spreadsheet["source_reads"], 1)
+        self.assertEqual(spreadsheet["input_sha256"], sha256(raw).hexdigest())
+        self.assertNotEqual(spreadsheet["role_receipts"][0]["receipt_sha256"],
+                            original["role_receipts"][0]["receipt_sha256"])
+
+    def test_csv_rejects_wrong_scope_even_in_an_unrequested_row(self):
+        from campaign_csv import example
+
+        for key in ("repository", "tenant", "campaign"):
+            snapshot = json.loads(json.dumps(self.data))
+            row = dict(snapshot["records"][0], scope=dict(snapshot["scope"]))
+            row["section"] = "unrequested"
+            if key == "repository":
+                snapshot["repository"] = "outside/scope"
+            else:
+                row["scope"][key] = "outside-scope"
+            snapshot["records"].append(row)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "outside the exported scope"):
+                agent.run(self.contract, example(snapshot), source_format="csv")
+
+    def test_csv_rejects_invalid_inputs_and_reports_missing_sections(self):
+        from campaign_csv import example
+
+        for raw in (b"", b"repository,tenant,tenant\r\n", b"x" * (32 * 1024 + 1),
+                    b"\xff", example(self.data) + b'"unclosed', example(self.data) + b"extra\r\n"):
+            with self.subTest(size=len(raw)), self.assertRaises(ValueError):
+                agent.run(self.contract, raw, source_format="csv")
+        raw = example(self.data)
+        with self.assertRaises(ValueError):
+            agent.run(self.contract, raw)  # no auto-detection or fallback
+        self.data["records"].pop()
+        report = agent.run(self.contract, example(self.data), source_format="csv")
+        self.assertEqual(report["missing_sections"], self.sections[-1:])
+        self.assertEqual(report["status"], "blocked_missing_evidence")
+        self.assertIsNone(report["draft"])

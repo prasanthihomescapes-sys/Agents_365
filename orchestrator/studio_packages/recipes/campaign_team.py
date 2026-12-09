@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import TypedDict
 
 if __package__:
+    from . import campaign_csv
     from . import campaign_evidence as evidence, campaign_draft as author, campaign_review as reviewer
 else:
+    import campaign_csv
     import campaign_evidence as evidence
     import campaign_draft as author
     import campaign_review as reviewer
@@ -25,7 +27,7 @@ class State(TypedDict, total=False):
     review_history: list
 
 
-def run(contract, raw, *, compose=author.compose):
+def run(contract, raw, *, source_format="json", compose=author.compose):
     from langgraph.graph import END, START, StateGraph
     from langsmith import tracing_context
 
@@ -41,7 +43,14 @@ def run(contract, raw, *, compose=author.compose):
             or any(section not in evidence.FIELDS for section in sections)
             or len(set(sections)) != len(sections)):
         raise ValueError("Invalid offline campaign contract.")
-    source = evidence.parse(raw)
+    if source_format == "json":
+        source, adapter = evidence.parse(raw), "campaign.json@1"
+    elif source_format == "csv":
+        source = campaign_csv.decode(evidence.decode_text(raw), repo=contract["repository"],
+                                     scope=scope, max_rows=len(evidence.FIELDS))
+        adapter = campaign_csv.ADAPTER
+    else:
+        raise ValueError("Unsupported campaign source adapter.")
     contract_pin = evidence.digest(contract)
     input_pin = sha256(raw).hexdigest()
 
@@ -54,7 +63,7 @@ def run(contract, raw, *, compose=author.compose):
 
     def scout(state):
         selected = evidence.collect(source, repo=contract["repository"], scope=scope, sections=sections)
-        return {"selected": selected, "trace": seal(state, evidence.SKILL, selected)}
+        return {"selected": selected, "trace": seal(state, evidence.SKILL, {"adapter": adapter, "records": selected})}
 
     def draft(state):
         attempt = state["attempt"] + 1
@@ -83,7 +92,7 @@ def run(contract, raw, *, compose=author.compose):
     return {"recipe": RECIPE, "routing": "langgraph", "scope": scope,
             "status": result["review"]["status"], "missing_sections": result["review"]["missing"],
             "attempts": result["attempt"], "role_receipts": result["trace"],
-            "review_history": result["review_history"], "source_reads": 1,
+            "review_history": result["review_history"], "source_reads": 1, "source_adapter": adapter,
             "draft": result["draft"] if result["review"]["status"] == "ready_for_human_review" else None,
             "contract_sha256": contract_pin, "input_sha256": input_pin,
             "evidence_status": "operator_supplied_not_independently_verified",
@@ -98,10 +107,11 @@ def read(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
+    parser.add_argument("--source-format", choices=("json", "csv"), default="json")
     args = parser.parse_args()
     try:
         contract = evidence.parse(read(Path(__file__).with_name("contract.json")))
-        report = run(contract, read(args.input))
+        report = run(contract, read(args.input), source_format=args.source_format)
     except (OSError, TypeError, KeyError, ValueError, RecursionError):
         print(json.dumps({"status": "blocked_invalid_scope_or_input", "draft": None,
                           "execution_authorized": False, "release_authorized": False}, sort_keys=True))

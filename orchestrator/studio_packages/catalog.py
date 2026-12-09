@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .recipes import campaign_team, release_notes, release_readiness
+from .recipes import campaign_csv, campaign_team, release_notes, release_readiness
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,8 @@ class Recipe:
     components: tuple[tuple[str, str], ...] = ()
     decision_tool: str | None = None
     runtime_requirements: tuple[str, ...] = ()
+    support_modules: tuple[str, ...] = ()
+    extra_examples: tuple[tuple[str, Callable[[dict], bytes]], ...] = ()
 
 
 def notes_example(repo):
@@ -74,9 +76,11 @@ RECIPES = MappingProxyType({
     campaign_team.RECIPE: Recipe(
         campaign_team.RECIPE, "Campaign Brief Team v1", "campaign_team",
         "Build a cited campaign brief from scoped local evidence; review and repair once, never publish.",
-        "Provide one local record per required section with matching tenant and campaign IDs.", "campaign-brief.json",
+        "Provide one local record per required section with matching tenant and campaign IDs. "
+        "For CSV use the example.csv header and run agent.py with --source-format csv.", "campaign-brief.json",
         campaign_example, tuple(zip(campaign_team.STEPS, ("campaign_evidence", "campaign_draft", "campaign_review"))),
-        runtime_requirements=("langgraph>=1,<2", "langsmith>=0.16.6,<0.17")),
+        runtime_requirements=("langgraph>=1,<2", "langsmith>=0.16.6,<0.17"),
+        support_modules=("campaign_csv",), extra_examples=(("example.csv", campaign_csv.example),)),
 })
 
 

@@ -12,6 +12,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "orchestrator"))
 from core import fingerprint
+from studio_packages.recipes.campaign_csv import example as csv_example
 from studio_packages.recipes.campaign_team import RECIPE, STEPS
 from studio_packages.service import export_package
 
@@ -43,10 +44,10 @@ def prove():
         cmd = [sys.executable, "-E", "-s"]
         tests = subprocess.run([*cmd, "-m", "unittest", "-v"], cwd=root, capture_output=True,
                                text=True, check=True, timeout=30)
-        need("Ran 4 tests" in tests.stderr, "Expected packaged QC tests were not observed.")
+        need("Ran 7 tests" in tests.stderr, "Expected packaged QC tests were not observed.")
 
-        def invoke(filename, code):
-            run = subprocess.run([*cmd, "agent.py", filename], cwd=root, capture_output=True,
+        def invoke(filename, code, *options):
+            run = subprocess.run([*cmd, "agent.py", filename, *options], cwd=root, capture_output=True,
                                  text=True, timeout=30)
             need(run.returncode == code, f"Unexpected packaged CLI outcome for {filename}.")
             return json.loads(run.stdout)
@@ -58,22 +59,40 @@ def prove():
              and [r["section"] for r in success["draft"]] == list(sections)
              and success["source_reads"] == 1 and success["release_authorized"] is False,
              "Application role sequence, bounded repair, evidence, or release boundary did not verify.")
+        csv_source = invoke("example.csv", 0, "--source-format", "csv")
+        csv_sha = sha256((root / "example.csv").read_bytes()).hexdigest()
+        need(csv_source["draft"] == success["draft"] and csv_source["scope"] == scope
+             and csv_source["source_adapter"] == "campaign.csv@1" and csv_source["input_sha256"] == csv_sha
+             and csv_source["review_history"] == success["review_history"]
+             and csv_source["source_reads"] == 1 and not csv_source["release_authorized"]
+             and not csv_source["execution_authorized"],
+             "CSV adapter did not preserve the scoped, cited review contract.")
         missing = json.loads((root / "example.json").read_bytes())
         missing["records"].pop()
         (root / "missing.json").write_text(json.dumps(missing))
         blocked = invoke("missing.json", 1)
         need(blocked["status"] == "blocked_missing_evidence" and blocked["missing_sections"] == [sections[-1]]
              and blocked["draft"] is None, "Missing evidence was treated as a draft.")
+        (root / "missing.csv").write_bytes(csv_example(missing))
+        csv_missing = invoke("missing.csv", 1, "--source-format", "csv")
+        need(csv_missing["missing_sections"] == blocked["missing_sections"] and csv_missing["draft"] is None,
+             "CSV did not retain the explicit missing-evidence outcome.")
         missing["records"][0]["scope"]["tenant"] = "outside-scope"
         (root / "wrong-scope.json").write_text(json.dumps(missing))
         refused = invoke("wrong-scope.json", 2)
         need(refused["status"] == "blocked_invalid_scope_or_input" and refused["draft"] is None,
              "Cross-tenant snapshot did not stop.")
-    report = {"version": "studio-campaign-dogfood@1", "source_commit": subprocess.check_output(
+        (root / "wrong-scope.csv").write_bytes(csv_example(missing))
+        csv_refused = invoke("wrong-scope.csv", 2, "--source-format", "csv")
+        need(csv_refused["status"] == refused["status"] and csv_refused["draft"] is None,
+             "CSV adapter accepted cross-tenant evidence.")
+    report = {"version": "studio-campaign-dogfood@2", "source_commit": subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip(),
         "package_sha256": sha256(bundle).hexdigest(), "planning_receipt": build["review_packet_sha256"],
         "verified_planning_roles": len(build["roles"]), "application_roles": list(STEPS),
-        "packaged_unit_tests": 4, "workflow": success, "missing_evidence": blocked["status"],
+        "packaged_unit_tests": 7, "csv": {"adapter": csv_source["source_adapter"],
+        "input_sha256": csv_sha, "same_cited_draft": True, "missing": csv_missing["status"],
+        "wrong_scope": csv_refused["status"]}, "workflow": success, "missing_evidence": blocked["status"],
         "wrong_scope": refused["status"], "release_authorized": False}
     return report, bundle
 

@@ -55,8 +55,10 @@ they are not signatures or an approval.
         "contract.json": doc(contract), "example.json": doc(example),
         "test_agent.py": (ASSETS / f"{recipe.file}_tests.py").read_bytes(),
     }
-    for _, module in recipe.components:
+    for module in [*(module for _, module in recipe.components), *recipe.support_modules]:
         files[f"{module}.py"] = (ASSETS / f"{module}.py").read_bytes()
+    for name, render in recipe.extra_examples:
+        files[name] = render(example)
     if recipe.runtime_requirements:
         files["requirements.txt"] = ("\n".join(recipe.runtime_requirements) + "\n").encode()
     if recipe.decision_tool:

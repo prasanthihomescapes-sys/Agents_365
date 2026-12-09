@@ -45,7 +45,7 @@ class StudioCampaignTeamTests(unittest.TestCase):
             cmd = [sys.executable, "-E", "-s"]
             suite = subprocess.run([*cmd, "-m", "unittest", "-v"], cwd=root,
                                    capture_output=True, text=True, check=True, timeout=30)
-            self.assertIn("Ran 4 tests", suite.stderr)
+            self.assertIn("Ran 7 tests", suite.stderr)
             result = subprocess.run([*cmd, "agent.py", "example.json"], cwd=root,
                                     capture_output=True, check=True, timeout=30)
             output = json.loads(result.stdout)
@@ -53,6 +53,12 @@ class StudioCampaignTeamTests(unittest.TestCase):
             self.assertEqual(output["scope"], scope["application_scope"])
             self.assertEqual({section["section"] for section in output["draft"]}, set(scope["required_sections"]))
             self.assertFalse(output["release_authorized"])
+            result = subprocess.run([*cmd, "agent.py", "example.csv", "--source-format", "csv"], cwd=root,
+                                    capture_output=True, check=True, timeout=30)
+            csv_output = json.loads(result.stdout)
+            self.assertEqual(csv_output["draft"], output["draft"])
+            self.assertEqual(csv_output["source_adapter"], "campaign.csv@1")
+            self.assertEqual(csv_output["input_sha256"], sha256(bundle.read("example.csv")).hexdigest())
         app.text_input[4].set_value("different-campaign").run()
         self.assertNotIn("studio_agent_package_file", app.session_state)
 

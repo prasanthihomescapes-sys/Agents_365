@@ -368,7 +368,7 @@ fictional starting records. The same 15-role Studio planning gate verifies
 the build brief. The exported application runs three versioned local skills
 in its own LangGraph workflow:
 
-1. Evidence: reads the selected JSON snapshot once and admits only the
+1. Evidence: reads the selected JSON or CSV snapshot once and admits only the
    requested sections with matching repository, tenant and campaign scope.
 2. Draft: builds a brief using those exact values and source/version receipts.
 3. Review: rejects unsupported values or missing source evidence. If evidence
@@ -378,7 +378,13 @@ in its own LangGraph workflow:
 Run the ZIP outside the repository with the listed dependencies installed:
 `python -m unittest -v`, then `python agent.py example.json`. Replace the
 example values and citations only with records you explicitly intend to
-provide. The output is JSON; it never sends or publishes a campaign.
+provide. For a local spreadsheet export, use the UTF-8 `example.csv` header
+and run `python agent.py your-export.csv --source-format csv`. Select the
+format explicitly; there is no fallback. Every CSV row must match the
+contract, even when the row is not requested in the brief. Both adapters
+produce the same citations for equivalent records; receipts identify the
+adapter and exact input bytes. The output is JSON; it never sends or
+publishes a campaign.
 The local scope check is a data boundary for this fixture, not authentication
 or production tenant isolation. Supplied records are not independently
 authenticated. LangSmith tracing is disabled. The Studio planning receipt

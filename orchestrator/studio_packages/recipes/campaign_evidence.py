@@ -22,6 +22,12 @@ def shape(row, *keys):
         raise ValueError("Unexpected fields in campaign input.")
 
 
+def decode_text(raw):
+    if type(raw) is not bytes or not 0 < len(raw) <= LIMIT:
+        raise ValueError("Unsupported file size.")
+    return raw.decode("utf-8")
+
+
 def parse(raw):
     def pairs(items):
         result = dict(items)
@@ -32,9 +38,7 @@ def parse(raw):
     def invalid(_token):
         raise ValueError("Unsupported number.")
 
-    if type(raw) is not bytes or not 0 < len(raw) <= LIMIT:
-        raise ValueError("Unsupported file size.")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=invalid)
+    return json.loads(decode_text(raw), object_pairs_hook=pairs, parse_constant=invalid)
 
 
 def collect(source, *, repo, scope, sections):
