@@ -328,3 +328,20 @@ Studio reproduces the report from the supplied input, rejects scope or digest
 mismatches, and creates a fresh planning receipt. The included receipt is not
 trusted or imported. A matching digest proves byte identity, not reviewer identity
 or independently verified CI.
+
+## Product checkpoints
+
+A checkpoint records what was verified. It is never an approval token or a
+substitute for the next checkpoint.
+
+| Sequence | Delivery | Acceptance checkpoint |
+|---|---|---|
+| 1. Requirements and planning | Submit the short brief, then download its **Intake checkpoint**. | The submitted requirements digest matches the verified 15-role ledger; missing prerequisites remain explicit. |
+| 2. Coding proposal | Supply an operator-reviewed reply or run the offline literal adapter under a separately approved, scoped local work ticket. | The resulting proposal binds the exact approved request, route and candidate patch. Replay must not duplicate work; a proposal cannot authorize staging. |
+| 3. Independent delivery review | Run the 15-role Studio workflow and check the delivery evidence. | Candidate, QA and observed role receipts must match. Missing checks or a different revision block delivery; a pass is ready for human review, not release. |
+
+Subsequent stages are gated separately: use the Studio to produce a
+business-specific agent team and demonstrate one complete synthetic workflow;
+then validate tenant isolation, live credentials, spend controls and operational
+rollback in an approved environment. A passing local workflow does not show
+that those stages have passed.

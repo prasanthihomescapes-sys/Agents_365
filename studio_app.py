@@ -17,6 +17,7 @@ from studio_packages.review_workbench import render_release_review
 from studio_packages.workbench import render_package_workflow
 from core import fingerprint
 from studio_build_brief import build_brief
+from studio_product_intake import intake_receipt
 from studio_builder_handoff import prepare_builder
 from studio_maya_bridge import MAX_WIRE, make_request, stage_response
 from studio_maya_inbox import (
@@ -803,13 +804,14 @@ with st.form("engineering_brief"):
 fixture = st.button("Run the fictional invoice example", help="Generates a real fixture patch and checks it locally.")
 def clear_review():
     for key in ("studio_offline_replay_result", "studio_repository_order", "studio_result", "studio_job",
-                "studio_revision_parent", "studio_qa_result", "studio_maya_build"):
+                "studio_revision_parent", "studio_qa_result", "studio_maya_build", "studio_requirements_pin"):
         st.session_state.pop(key, None)
 
 
 def submit_planning(request, *, sample=False, version=VERSION, revision_parent=None):
     clear_review()
     st.session_state.studio_job = studio_job_id(request, sample=sample, version=version)
+    st.session_state.studio_requirements_pin = fingerprint(request)
     try:
         with st.spinner("Running the engineering handoffs…"):
             st.session_state.studio_result = run_studio(
@@ -957,6 +959,16 @@ if handoff:
     st.download_button("Download build handoff", json.dumps(handoff, indent=2),
                        file_name="agents365-build-handoff.json", mime="application/json")
     if handoff["mode"] == "draft_project_plan":
+        if "revision_source" not in packet["request"]:
+            receipt = intake_receipt(st.session_state["studio_home"], packet,
+                                     requirements_sha256=st.session_state.get("studio_requirements_pin"))
+            if receipt["status"] == "ready_for_build_review":
+                st.caption("Intake checkpoint verified. This does not authorize execution.")
+                st.download_button("Download intake checkpoint", json.dumps(receipt, indent=2),
+                                   file_name="agents365-intake-checkpoint.json", mime="application/json")
+            else:
+                st.warning("Intake checkpoint blocked. Re-submit the brief before preparing a build.")
+                st.stop()
         evidence_status, evidence = render_acceptance(handoff)
         st.caption("Share this snapshot with a reviewer. It does not record or grant approval.")
         st.download_button("Download decision summary", decision_summary(handoff, evidence_status, evidence),

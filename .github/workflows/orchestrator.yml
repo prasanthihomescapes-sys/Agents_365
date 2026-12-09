@@ -74,8 +74,21 @@ jobs:
             --output "$RUNNER_TEMP/studio-docker-unit.json"
       - name: Verify all 15 Studio skills on one revised candidate
         run: |
+          set -o pipefail
           python scripts/studio_team_dogfood.py --image-id "$(cat "$RUNNER_TEMP/studio-image-id.txt")" \
-            --base-image "$STUDIO_BASE" --output "$RUNNER_TEMP/studio-team-dogfood.json"
+            --base-image "$STUDIO_BASE" --output "$RUNNER_TEMP/studio-team-dogfood.json" \
+            | tee "$RUNNER_TEMP/studio-team-dogfood.log"
+      - name: Verify Studio product delivery checkpoint
+        env:
+          PYTHONPATH: orchestrator
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/studio-team-dogfood.log"
+          python -m studio_product_delivery "$RUNNER_TEMP/studio-team-dogfood.json" \
+            --source-commit "$(git rev-parse HEAD)" \
+            --candidate-sha256 "$(awk '/^Candidate SHA-256: / {print $3}' "$log")" \
+            --report-sha256 "$(awk '/^Evidence file SHA-256: / {print $4}' "$log")" \
+            | tee "$RUNNER_TEMP/studio-product-delivery.json"
       - name: Dependency inventory
         if: always()
         run: python -m pip freeze > "${{ runner.temp }}/agents365-dependencies.txt"
@@ -91,4 +104,5 @@ jobs:
             ${{ runner.temp }}/agents365-postgres-rehearsal.json
             ${{ runner.temp }}/studio-docker-unit.json
             ${{ runner.temp }}/studio-team-dogfood.json
+            ${{ runner.temp }}/studio-product-delivery.json
           if-no-files-found: warn
