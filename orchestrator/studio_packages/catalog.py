@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .recipes import release_notes, release_readiness
+from .recipes import campaign_team, release_notes, release_readiness
 
 
 @dataclass(frozen=True)
@@ -15,9 +15,10 @@ class Recipe:
     instruction: str
     output: str
 
-    example: Callable[[str], dict]
+    example: Callable[..., dict]
     components: tuple[tuple[str, str], ...] = ()
     decision_tool: str | None = None
+    runtime_requirements: tuple[str, ...] = ()
 
 
 def notes_example(repo):
@@ -38,6 +39,20 @@ def review_example(repo):
     return {**notes_example(repo), **readiness_example(repo)}
 
 
+def campaign_example(repo, scope, sections):
+    examples = {
+        "audience": "Fictional community event organisers.",
+        "objective": "Collect 20 requests for the event information pack.",
+        "offer": "Download the fictional venue checklist.",
+        "blockers": "Final event dates have not been confirmed.",
+        "measure": "Count completed information-pack request forms.",
+    }
+    return {"repository": repo, "scope": scope, "records": [
+        {"scope": scope, "section": field, "source_id": "fictional-" + field,
+         "version": "v1", "value": examples[field]} for field in sections
+    ]}
+
+
 DEFAULT_RECIPE = release_notes.RECIPE
 RECIPES = MappingProxyType({
     DEFAULT_RECIPE: Recipe(
@@ -56,6 +71,12 @@ RECIPES = MappingProxyType({
         "release-review.json", review_example, ((release_readiness.RECIPE, "release_readiness"),
                                                 (release_notes.RECIPE, "release_notes")),
         decision_tool="release_review_decision"),
+    campaign_team.RECIPE: Recipe(
+        campaign_team.RECIPE, "Campaign Brief Team v1", "campaign_team",
+        "Build a cited campaign brief from scoped local evidence; review and repair once, never publish.",
+        "Provide one local record per required section with matching tenant and campaign IDs.", "campaign-brief.json",
+        campaign_example, tuple(zip(campaign_team.STEPS, ("campaign_evidence", "campaign_draft", "campaign_review"))),
+        runtime_requirements=("langgraph>=1,<2", "langsmith>=0.16.6,<0.17")),
 })
 
 

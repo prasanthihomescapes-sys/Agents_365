@@ -14,9 +14,14 @@ def main():
     parser.add_argument("--repository", required=True)
     parser.add_argument("--recipe", choices=tuple(RECIPES), default=DEFAULT_RECIPE)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--tenant")
+    parser.add_argument("--campaign")
+    parser.add_argument("--section", action="append")
     args = parser.parse_args()
+    application = ((args.tenant, args.campaign, tuple(args.section or ()))
+                   if args.tenant is not None or args.campaign is not None or args.section is not None else None)
     try:
-        data = export_package(args.name, args.audience, args.repository, args.recipe)
+        data = export_package(args.name, args.audience, args.repository, args.recipe, application=application)
         with args.output.open("xb") as target:
             target.write(data)
     except (OSError, ValueError, RuntimeError):

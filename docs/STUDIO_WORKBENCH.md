@@ -358,3 +358,29 @@ Candidate-only rehearsal declares Docker and review evidence missing; the full
 run also checks that evidence for a different candidate cannot pass. This is
 an offline self-build proof, not a production release or an application-agent
 team demo.
+
+## Build a three-agent campaign team
+
+Under **Build an agent**, choose **Campaign Brief Team v1**. Enter your team
+name, audience, repository label, tenant ID, campaign ID, and at least two
+required sections. This exports a runnable ZIP with a scoped contract and
+fictional starting records. The same 15-role Studio planning gate verifies
+the build brief. The exported application runs three versioned local skills
+in its own LangGraph workflow:
+
+1. Evidence: reads the selected JSON snapshot once and admits only the
+   requested sections with matching repository, tenant and campaign scope.
+2. Draft: builds a brief using those exact values and source/version receipts.
+3. Review: rejects unsupported values or missing source evidence. If evidence
+   is available but the first draft is incomplete, it asks for one repair,
+   then stops with either a draft for human review or a blocked result.
+
+Run the ZIP outside the repository with the listed dependencies installed:
+`python -m unittest -v`, then `python agent.py example.json`. Replace the
+example values and citations only with records you explicitly intend to
+provide. The output is JSON; it never sends or publishes a campaign.
+The local scope check is a data boundary for this fixture, not authentication
+or production tenant isolation. Supplied records are not independently
+authenticated. LangSmith tracing is disabled. The Studio planning receipt
+does not certify runtime QA; the separate CI package test runs the actual
+export and checks missing evidence and mixed-tenant inputs.

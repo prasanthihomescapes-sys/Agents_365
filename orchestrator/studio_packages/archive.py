@@ -18,16 +18,22 @@ def contract_for(brief, recipe):
                 "approval": "human_review_required"}
     if recipe.components:
         contract["components"] = [recipe_id for recipe_id, _ in recipe.components]
-    return contract
+    return {**contract, **brief.application_contract()}
 
 
 def build_archive(brief, planning, recipe):
     scope = brief.repo
     contract = contract_for(brief, recipe)
     skills = " + ".join(contract.get("components", [recipe.id]))
+    directions = (
+        "Use Python 3.10 or later with the listed LangGraph dependencies already installed. "
+        "Nothing connects to a live service during a run."
+        if recipe.runtime_requirements else
+        "Use Python 3.10 or later. No package installation, credentials, or connection is needed."
+    )
     readme = f"""# Studio agent export: {recipe.label}
 
-Use Python 3.10 or later. No package installation, credentials, or connection is needed.
+{directions}
 
 1. Extract the ZIP to a new directory and open a terminal there.
 2. Run `python -m unittest -v` to exercise the included tests.
@@ -42,13 +48,17 @@ The input is operator-supplied evidence, not independently verified GitHub data.
 Nothing is published, merged, or sent. Manifest hashes identify package bytes;
 they are not signatures or an approval.
 """
+    example = (recipe.example(scope, contract["application_scope"], contract["required_sections"])
+               if brief.application else recipe.example(scope))
     files = {
         "README.md": readme.encode(), "agent.py": (ASSETS / f"{recipe.file}.py").read_bytes(),
-        "contract.json": doc(contract), "example.json": doc(recipe.example(scope)),
+        "contract.json": doc(contract), "example.json": doc(example),
         "test_agent.py": (ASSETS / f"{recipe.file}_tests.py").read_bytes(),
     }
     for _, module in recipe.components:
         files[f"{module}.py"] = (ASSETS / f"{module}.py").read_bytes()
+    if recipe.runtime_requirements:
+        files["requirements.txt"] = ("\n".join(recipe.runtime_requirements) + "\n").encode()
     if recipe.decision_tool:
         files["decision.py"] = (ASSETS / f"{recipe.decision_tool}.py").read_bytes()
         files["README.md"] += b"""

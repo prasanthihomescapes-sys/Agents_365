@@ -39,6 +39,13 @@ jobs:
           LANGSMITH_TRACING: 'false'
           LANGCHAIN_TRACING_V2: 'false'
         run: python -m agent_harness.workflow_demo --source-commit "$(git rev-parse HEAD)" > "$RUNNER_TEMP/agents365-harness-proof.json"
+      - name: Verify Studio-built three-agent campaign package
+        env:
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: |
+          python scripts/studio_campaign_dogfood.py --output "$RUNNER_TEMP/studio-campaign-team.json" \
+            --bundle "$RUNNER_TEMP/studio-campaign-team.zip"
       - name: Isolated PostgreSQL rollback
         run: |
           set -o pipefail
@@ -101,6 +108,8 @@ jobs:
             ${{ runner.temp }}/agents365-release-evidence.json
             ${{ runner.temp }}/agents365-dependencies.txt
             ${{ runner.temp }}/agents365-harness-proof.json
+            ${{ runner.temp }}/studio-campaign-team.json
+            ${{ runner.temp }}/studio-campaign-team.zip
             ${{ runner.temp }}/agents365-postgres-rehearsal.json
             ${{ runner.temp }}/studio-docker-unit.json
             ${{ runner.temp }}/studio-team-dogfood.json
