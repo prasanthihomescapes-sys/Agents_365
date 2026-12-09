@@ -391,7 +391,18 @@ authenticated. LangSmith tracing is disabled. The Studio planning receipt
 does not certify runtime QA; the separate CI package test runs the actual
 export and checks missing evidence and mixed-tenant inputs.
 
-### Record campaign feedback
+### Review a campaign brief in Studio
+
+In **Build an agent**, build **Campaign Brief Team v1** and open **Review
+campaign brief** below the ZIP download. Choose the bundled example or a
+local JSON or CSV file, then select **Prepare campaign brief**. Studio
+displays the cited draft and its digest. Pick a feedback decision, enter your
+name and reason, and download the unsigned receipt. Changing the source,
+format, or build clears the draft and feedback. Leaving the workflow also
+clears them. The upload option requires Studio to bind to localhost; use
+only fictional or non-sensitive records in this pilot.
+
+### Record campaign feedback from a ZIP
 
 Save the exact output of the agent as `campaign-brief.json` and retain its
 SHA-256 digest when reviewing it. Then record feedback using the same input

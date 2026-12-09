@@ -1,6 +1,7 @@
 """Streamlit adapter for Studio agent packaging. No business decisions here."""
 import streamlit as st
 
+from .campaign_workbench import clear_campaign_review, render_campaign_review
 from .catalog import RECIPES
 from .service import export_package
 from .recipes.campaign_evidence import FIELDS
@@ -26,7 +27,9 @@ def render_package_workflow():
     package_brief = (package_name, package_audience, package_repo, recipe_id, application)
     if st.session_state.get("studio_agent_package_brief") != package_brief:
         st.session_state.pop("studio_agent_package_file", None)
+        clear_campaign_review()
     if package_submit:
+        clear_campaign_review()
         try:
             file = export_package(*package_brief[:4], application=application)
         except (OSError, ValueError, RuntimeError):
@@ -42,3 +45,5 @@ def render_package_workflow():
         if recipe_id == CAMPAIGN_TEAM:
             st.caption("The ZIP needs Python with the listed LangGraph dependencies already installed.")
         st.code("python -m unittest -v\npython agent.py example.json", language="bash")
+        if recipe_id == CAMPAIGN_TEAM:
+            render_campaign_review(file)
