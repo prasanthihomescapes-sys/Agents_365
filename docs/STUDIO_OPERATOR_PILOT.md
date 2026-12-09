@@ -29,6 +29,17 @@ feedback receipt, and measured acceptance evidence.
 6. Change a character in the retained digest and try reopening. Confirm the old
    draft and receipt are no longer shown and the review is refused.
 
+## Record what you observed
+
+After the manual run, choose **Record Pilot Observations** in localhost Studio.
+Upload the original pilot ZIP and supply its separately retained SHA-256 (the
+script's proof prints this as `bundle_sha256`). Select what you personally
+observed, enter elapsed seconds and manual file edits, add a note for any
+failure or edit, then attest and download the unsigned record. Leave unobserved
+checks as **Not observed**. The resulting record binds these observations to
+the exact pilot artifacts; it does not verify identity, replace automated
+evidence, or authorize a release.
+
 ## Acceptance and measurement
 
 A local operator should record elapsed time, successful checkpoints, wrong-input
