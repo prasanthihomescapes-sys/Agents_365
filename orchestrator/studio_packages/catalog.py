@@ -18,6 +18,7 @@ class Recipe:
     example: Callable[..., dict]
     components: tuple[tuple[str, str], ...] = ()
     decision_tool: str | None = None
+    decision_hint: str | None = None
     runtime_requirements: tuple[str, ...] = ()
     support_modules: tuple[str, ...] = ()
     extra_examples: tuple[tuple[str, Callable[[dict], bytes]], ...] = ()
@@ -80,6 +81,8 @@ RECIPES = MappingProxyType({
         "For CSV use the example.csv header and run agent.py with --source-format csv.", "campaign-brief.json",
         campaign_example, tuple(zip(campaign_team.STEPS, ("campaign_evidence", "campaign_draft", "campaign_review"))),
         runtime_requirements=("langgraph>=1,<2", "langsmith>=0.16.6,<0.17"),
+        decision_tool="campaign_review_decision",
+        decision_hint="For CSV add --source-format csv and reuse the exact CSV input.",
         support_modules=("campaign_csv",), extra_examples=(("example.csv", campaign_csv.example),)),
 })
 

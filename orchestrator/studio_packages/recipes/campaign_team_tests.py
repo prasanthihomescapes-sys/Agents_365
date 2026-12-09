@@ -119,3 +119,53 @@ class CampaignTeamTests(unittest.TestCase):
         self.assertEqual(report["missing_sections"], self.sections[-1:])
         self.assertEqual(report["status"], "blocked_missing_evidence")
         self.assertIsNone(report["draft"])
+
+    def test_feedback_binds_exact_draft_source_contract_and_replays(self):
+        from hashlib import sha256
+        from decision import record
+
+        contract = (ROOT / "contract.json").read_bytes()
+        source = (ROOT / "example.csv").read_bytes()
+        draft = agent.run(self.contract, source, source_format="csv")
+        raw = agent.render_report(draft)
+        args = (contract, source, raw, sha256(raw).hexdigest(), "Reviewer", "request_changes", "Clarify the offer.")
+        receipt = record(*args, source_format="csv")
+        self.assertEqual(record(*args, source_format="csv"), receipt)
+        self.assertEqual(receipt["draft_sha256"], digest(draft["draft"]))
+        self.assertEqual(receipt["input_sha256"], sha256(source).hexdigest())
+        self.assertEqual(receipt["contract_file_sha256"], sha256(contract).hexdigest())
+        self.assertEqual(receipt["workflow_receipt_sha256"], draft["role_receipts"][-1]["receipt_sha256"])
+        self.assertEqual(receipt["reviewer_identity"], "self_declared_not_verified")
+        self.assertFalse(receipt["execution_authorized"] or receipt["release_authorized"])
+        pin = receipt.pop("feedback_sha256")
+        self.assertEqual(pin, digest(receipt))
+
+    def test_feedback_rejects_edited_report_even_with_new_digest_and_changed_sources(self):
+        from hashlib import sha256
+        from decision import record
+
+        contract = (ROOT / "contract.json").read_bytes()
+        source = (ROOT / "example.json").read_bytes()
+        draft = agent.run(self.contract, source)
+        original = agent.render_report(draft)
+        draft["draft"][0]["value"] = "Edited claim"
+        changed_contract = dict(self.contract, audience="Different audience")
+        for c, s, report in ((contract, source, agent.render_report(draft)),
+                             (contract, source + b" ", original),
+                             (json.dumps(changed_contract).encode(), source, original)):
+            with self.assertRaisesRegex(ValueError, "does not reproduce"):
+                record(c, s, report, sha256(report).hexdigest(), "Reviewer", "acknowledge", "Read.")
+        with self.assertRaisesRegex(ValueError, "retained digest"):
+            record(contract, source, original, "0" * 64, "Reviewer", "acknowledge", "Read.")
+
+    def test_feedback_cannot_turn_a_blocked_report_into_a_reviewed_draft(self):
+        from hashlib import sha256
+        from decision import record
+
+        self.data["records"].pop()
+        source = json.dumps(self.data).encode()
+        report = agent.render_report(agent.run(self.contract, source))
+        for action in ("acknowledge", "request_changes"):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "No reviewable draft"):
+                record((ROOT / "contract.json").read_bytes(), source, report, sha256(report).hexdigest(),
+                       "Reviewer", action, "Read.")

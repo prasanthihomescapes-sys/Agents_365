@@ -63,13 +63,13 @@ they are not signatures or an approval.
         files["requirements.txt"] = ("\n".join(recipe.runtime_requirements) + "\n").encode()
     if recipe.decision_tool:
         files["decision.py"] = (ASSETS / f"{recipe.decision_tool}.py").read_bytes()
-        files["README.md"] += b"""
+        files["README.md"] += r"""
 ## Record feedback
 
 After reading the exact JSON report, retain its SHA-256 digest. Then run:
 
 ```sh
-python decision.py --input your-input.json --report release-review.json \
+python decision.py --input your-input.json --report {report_file} \
   --report-sha256 YOUR_RETAINED_DIGEST --reviewer YOUR_NAME \
   --decision request_changes --reason "What should change" > decision.json
 ```
@@ -77,7 +77,9 @@ python decision.py --input your-input.json --report release-review.json \
 Use acknowledge for a reviewable draft only. It is not an approval. Input,
 contract, and report must reproduce the same result before a receipt is printed.
 The reviewer name is self-declared and the receipt is local and unsigned.
-"""
+""".replace("{report_file}", recipe.output).encode()
+        if recipe.decision_hint:
+            files["README.md"] += ("\n" + recipe.decision_hint + "\n").encode()
     files["build_receipt.json"] = doc(planning)
     files["manifest.json"] = doc({"recipe": recipe.id, "files": {n: sha256(b).hexdigest() for n, b in files.items()},
                                   "publication_authorized": False})

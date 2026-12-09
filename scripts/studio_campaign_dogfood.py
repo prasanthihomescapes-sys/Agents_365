@@ -44,12 +44,14 @@ def prove():
         cmd = [sys.executable, "-E", "-s"]
         tests = subprocess.run([*cmd, "-m", "unittest", "-v"], cwd=root, capture_output=True,
                                text=True, check=True, timeout=30)
-        need("Ran 7 tests" in tests.stderr, "Expected packaged QC tests were not observed.")
+        need("Ran 10 tests" in tests.stderr, "Expected packaged QC tests were not observed.")
 
-        def invoke(filename, code, *options):
+        def invoke(filename, code, *options, report_path=None):
             run = subprocess.run([*cmd, "agent.py", filename, *options], cwd=root, capture_output=True,
                                  text=True, timeout=30)
             need(run.returncode == code, f"Unexpected packaged CLI outcome for {filename}.")
+            if report_path is not None:
+                report_path.write_bytes(run.stdout.encode("utf-8"))
             return json.loads(run.stdout)
 
         success = invoke("example.json", 0)
@@ -59,7 +61,29 @@ def prove():
              and [r["section"] for r in success["draft"]] == list(sections)
              and success["source_reads"] == 1 and success["release_authorized"] is False,
              "Application role sequence, bounded repair, evidence, or release boundary did not verify.")
-        csv_source = invoke("example.csv", 0, "--source-format", "csv")
+        report_path = root / "reviewed.json"
+        csv_source = invoke("example.csv", 0, "--source-format", "csv", report_path=report_path)
+        review_pin = sha256(report_path.read_bytes()).hexdigest()
+        feedback_cmd = [*cmd, "decision.py", "--input", "example.csv", "--source-format", "csv",
+                        "--report", report_path.name, "--report-sha256", review_pin, "--reviewer",
+                        "Fictional reviewer", "--decision", "request_changes", "--reason", "Clarify the offer."]
+        def feedback(expected_code):
+            observed = subprocess.run(feedback_cmd, cwd=root, capture_output=True, timeout=30)
+            need(observed.returncode == expected_code, "Unexpected human feedback result.")
+            return json.loads(observed.stdout)
+
+        receipt = feedback(0)
+        need(feedback(0) == receipt and receipt["status"] == "feedback_recorded"
+             and receipt["report_sha256"] == review_pin and receipt["input_sha256"] == csv_source["input_sha256"]
+             and receipt["workflow_receipt_sha256"] == csv_source["role_receipts"][-1]["receipt_sha256"]
+             and receipt["reviewer_identity"] == "self_declared_not_verified"
+             and not receipt["execution_authorized"] and not receipt["release_authorized"],
+             "Human feedback did not bind the exact draft or replay.")
+        report_path.write_bytes(report_path.read_bytes() + b" ")
+        feedback_cmd[feedback_cmd.index("--report-sha256") + 1] = sha256(report_path.read_bytes()).hexdigest()
+        rejected_feedback = feedback(2)
+        need(rejected_feedback == {"status": "feedback_not_recorded", "execution_authorized": False,
+                                   "release_authorized": False}, "Edited report produced feedback.")
         csv_sha = sha256((root / "example.csv").read_bytes()).hexdigest()
         need(csv_source["draft"] == success["draft"] and csv_source["scope"] == scope
              and csv_source["source_adapter"] == "campaign.csv@1" and csv_source["input_sha256"] == csv_sha
@@ -86,11 +110,15 @@ def prove():
         csv_refused = invoke("wrong-scope.csv", 2, "--source-format", "csv")
         need(csv_refused["status"] == refused["status"] and csv_refused["draft"] is None,
              "CSV adapter accepted cross-tenant evidence.")
-    report = {"version": "studio-campaign-dogfood@2", "source_commit": subprocess.check_output(
+    report = {"version": "studio-campaign-dogfood@3", "source_commit": subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip(),
         "package_sha256": sha256(bundle).hexdigest(), "planning_receipt": build["review_packet_sha256"],
         "verified_planning_roles": len(build["roles"]), "application_roles": list(STEPS),
-        "packaged_unit_tests": 7, "csv": {"adapter": csv_source["source_adapter"],
+        "packaged_unit_tests": 10,
+        "human_feedback": {"status": receipt["status"], "receipt_sha256": receipt["feedback_sha256"],
+                           "reviewed_report_sha256": review_pin, "same_feedback_replayed": True,
+                           "edited_report": rejected_feedback["status"], "release_authorized": False},
+         "csv": {"adapter": csv_source["source_adapter"],
         "input_sha256": csv_sha, "same_cited_draft": True, "missing": csv_missing["status"],
         "wrong_scope": csv_refused["status"]}, "workflow": success, "missing_evidence": blocked["status"],
         "wrong_scope": refused["status"], "release_authorized": False}

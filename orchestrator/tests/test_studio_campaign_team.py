@@ -45,7 +45,7 @@ class StudioCampaignTeamTests(unittest.TestCase):
             cmd = [sys.executable, "-E", "-s"]
             suite = subprocess.run([*cmd, "-m", "unittest", "-v"], cwd=root,
                                    capture_output=True, text=True, check=True, timeout=30)
-            self.assertIn("Ran 7 tests", suite.stderr)
+            self.assertIn("Ran 10 tests", suite.stderr)
             result = subprocess.run([*cmd, "agent.py", "example.json"], cwd=root,
                                     capture_output=True, check=True, timeout=30)
             output = json.loads(result.stdout)
@@ -55,6 +55,15 @@ class StudioCampaignTeamTests(unittest.TestCase):
             self.assertFalse(output["release_authorized"])
             result = subprocess.run([*cmd, "agent.py", "example.csv", "--source-format", "csv"], cwd=root,
                                     capture_output=True, check=True, timeout=30)
+            (Path(root) / "brief.json").write_bytes(result.stdout)
+            feedback = subprocess.run(
+                [*cmd, "decision.py", "--input", "example.csv", "--source-format", "csv",
+                 "--report", "brief.json", "--report-sha256", sha256(result.stdout).hexdigest(),
+                 "--reviewer", "Local reviewer", "--decision", "acknowledge", "--reason", "Read."],
+                cwd=root, capture_output=True, check=True, timeout=30)
+            decision = json.loads(feedback.stdout)
+            self.assertEqual(decision["status"], "feedback_recorded")
+            self.assertFalse(decision["release_authorized"])
             csv_output = json.loads(result.stdout)
             self.assertEqual(csv_output["draft"], output["draft"])
             self.assertEqual(csv_output["source_adapter"], "campaign.csv@1")

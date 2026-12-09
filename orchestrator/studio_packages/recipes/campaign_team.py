@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 from typing import TypedDict
 
 if __package__:
@@ -99,6 +100,10 @@ def run(contract, raw, *, source_format="json", compose=author.compose):
             "human_review_required": True, "execution_authorized": False, "release_authorized": False}
 
 
+def render_report(report):
+    return (json.dumps(report, sort_keys=True) + "\n").encode("utf-8")
+
+
 def read(path):
     with path.open("rb") as stream:
         return stream.read(evidence.LIMIT + 1)
@@ -116,7 +121,7 @@ def main():
         print(json.dumps({"status": "blocked_invalid_scope_or_input", "draft": None,
                           "execution_authorized": False, "release_authorized": False}, sort_keys=True))
         return 2
-    print(json.dumps(report, sort_keys=True))
+    sys.stdout.buffer.write(render_report(report))
     return int(report["status"] != "ready_for_human_review")
 
 

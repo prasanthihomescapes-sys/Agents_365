@@ -390,3 +390,21 @@ or production tenant isolation. Supplied records are not independently
 authenticated. LangSmith tracing is disabled. The Studio planning receipt
 does not certify runtime QA; the separate CI package test runs the actual
 export and checks missing evidence and mixed-tenant inputs.
+
+### Record campaign feedback
+
+Save the exact output of the agent as `campaign-brief.json` and retain its
+SHA-256 digest when reviewing it. Then record feedback using the same input
+snapshot and format:
+
+```sh
+python decision.py --input example.csv --source-format csv \
+  --report campaign-brief.json --report-sha256 YOUR_RETAINED_DIGEST \
+  --reviewer "Reviewer Name" --decision request_changes --reason "Clarify the offer."
+```
+
+Use `acknowledge` to record that a draft was reviewed, not to approve release.
+The tool reruns the local workflow and refuses edited reports, changed inputs,
+or blocked drafts. Repeating the same feedback produces the same receipt;
+the receipt is unsigned, the reviewer name is self-declared, and nothing is
+sent, published, or approved.
