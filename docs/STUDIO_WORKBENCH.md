@@ -450,3 +450,11 @@ lines for its history. Unknown lines, bad or missing dates, duplicate action
 IDs, and amendments without an earlier action are explicit blockers. An empty
 meeting is blocked, not a pass. This recipe does not interpret free-form
 transcripts, use a model, send anything, or verify whether the source is true.
+
+To run it without a terminal after building it, start Studio bound to localhost
+(`streamlit run studio_app.py --server.address 127.0.0.1`). Under **Draft meeting
+actions**, paste structured notes and click **Prepare meeting actions**. Review
+the source lines and download the draft and its exact input separately. Either
+a change to the notes or a change to the build invalidates the displayed draft.
+The input and report both contain source text; keep them private. This mode is
+not available on a publicly bound Studio.

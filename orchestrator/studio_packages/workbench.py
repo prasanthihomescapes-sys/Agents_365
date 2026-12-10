@@ -3,6 +3,7 @@ import streamlit as st
 
 from .campaign_workbench import clear_campaign_review, render_campaign_review
 from .catalog import RECIPES
+from .meeting_workbench import clear_meeting_preview, review_meeting
 from .service import export_package
 from .recipes.campaign_evidence import FIELDS
 from .recipes.campaign_team import RECIPE as CAMPAIGN_TEAM
@@ -33,8 +34,10 @@ def render_package_workflow():
     if st.session_state.get("studio_agent_package_brief") != package_brief:
         st.session_state.pop("studio_agent_package_file", None)
         clear_campaign_review()
+        clear_meeting_preview()
     if package_submit:
         clear_campaign_review()
+        clear_meeting_preview()
         try:
             file = export_package(*package_brief[:4], application=application)
         except (OSError, ValueError, RuntimeError):
@@ -52,3 +55,5 @@ def render_package_workflow():
         st.code("python -m unittest -v\npython agent.py example.json", language="bash")
         if recipe_id == CAMPAIGN_TEAM:
             render_campaign_review(file)
+        if recipe_id == MEETING_TEAM:
+            review_meeting(file)
