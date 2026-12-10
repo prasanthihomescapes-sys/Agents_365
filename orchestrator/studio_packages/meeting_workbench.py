@@ -8,6 +8,7 @@ import streamlit as st
 
 from .archive import doc
 from .meeting_action_form import clear_meeting_form, render_meeting_form
+from .meeting_handoff import draft_csv
 from .recipes.local_evidence import LIMIT, parse
 from .recipes.meeting_team import run
 
@@ -87,3 +88,16 @@ def review_meeting(package):
     st.caption("Keep this input private. It contains the exact notes used to reproduce the draft.")
     st.download_button("Download exact notes input", source, "meeting-input.json",
                        mime="application/json", key="studio_meeting_download_input")
+
+    st.subheader("Draft handoff CSV")
+    st.caption("Select only the actions you want in the handoff. Nothing is sent, approved, or imported.")
+    selected = st.multiselect("Actions to include", [action["id"] for action in report["draft"]],
+                              key=f"studio_meeting_handoff_{sha256(render).hexdigest()}")
+    if selected:
+        try:
+            handoff = draft_csv(report, selected)
+        except (KeyError, TypeError, ValueError):
+            st.error("No CSV was prepared. Select actions from the current verified draft.")
+        else:
+            st.download_button("Download selected actions CSV", handoff, "meeting-actions-draft.csv",
+                               mime="text/csv", key="studio_meeting_handoff_download")

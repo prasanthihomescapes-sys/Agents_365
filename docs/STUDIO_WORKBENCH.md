@@ -465,3 +465,9 @@ and use the same ID. The draft uses only saved entries, retains the original
 and corrected lines, and never takes action outside Studio. **Remove last
 entry** undoes the last saved entry. Entries are local to the current Studio
 session and build; download the exact input if you need to keep them.
+
+After reviewing a successful draft, select IDs in **Draft handoff CSV** and
+download only the chosen actions. No actions are selected by default. The CSV
+includes the meeting scope, source line numbers and input hash. Every row is
+marked draft; nothing is sent to a spreadsheet, task tracker, or calendar.
+The CSV quotes formula-like text as text; the JSON draft retains the exact values.
