@@ -433,3 +433,20 @@ sent, published, or approved.
 
 For a complete intake-to-second-session walkthrough and acceptance evidence,
 see the [local operator pilot](STUDIO_OPERATOR_PILOT.md).
+
+### Meeting Follow-up Team
+
+In **Build an agent**, pick **Meeting Follow-up Team v1** and enter the
+repository, tenant and meeting IDs. Download the ZIP and extract it into a
+fresh directory with its listed dependencies already installed. Run
+`python -m unittest -v` and `python agent.py example.json`. The JSON output
+is a local action-list draft, not an email or calendar action.
+
+Copy the input example, keep its scope intact, and supply your own structured
+notes. Each line is `ACTION | item ID | owner | YYYY-MM-DD | task`. To amend
+an earlier item (including a deadline), use `AMEND` and the same ID with
+the full corrected action. The result has one current action and exact source
+lines for its history. Unknown lines, bad or missing dates, duplicate action
+IDs, and amendments without an earlier action are explicit blockers. An empty
+meeting is blocked, not a pass. This recipe does not interpret free-form
+transcripts, use a model, send anything, or verify whether the source is true.

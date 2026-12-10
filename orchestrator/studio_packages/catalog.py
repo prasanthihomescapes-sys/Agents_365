@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from .recipes import campaign_csv, campaign_team, release_notes, release_readiness
+from .recipes import campaign_csv, campaign_team, meeting_team, release_notes, release_readiness
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,13 @@ def campaign_example(repo, scope, sections):
     ]}
 
 
+def meeting_example(repo, scope):
+    return {"repository": repo, "scope": scope, "notes": (
+        "ACTION | M-17 | Nila | 2026-12-14 | Send the sample list.\n"
+        "AMEND | M-17 | Nila | 2026-12-16 | Send the sample list."
+    )}
+
+
 DEFAULT_RECIPE = release_notes.RECIPE
 RECIPES = MappingProxyType({
     DEFAULT_RECIPE: Recipe(
@@ -83,7 +90,16 @@ RECIPES = MappingProxyType({
         runtime_requirements=("langgraph>=1,<2", "langsmith>=0.16.6,<0.17"),
         decision_tool="campaign_review_decision",
         decision_hint="For CSV add --source-format csv and reuse the exact CSV input.",
-        support_modules=("campaign_csv",), extra_examples=(("example.csv", campaign_csv.example),)),
+        support_modules=("campaign_csv", "local_evidence"), extra_examples=(("example.csv", campaign_csv.example),)),
+    meeting_team.RECIPE: Recipe(
+        meeting_team.RECIPE, "Meeting Follow-up Team v1", "meeting_team",
+        "Turn scoped local notes into source-linked draft actions. Never send or schedule anything.",
+        "Use one line per action: ACTION | item ID | owner | YYYY-MM-DD | task. "
+        "Use AMEND in place of ACTION to update an earlier item ID. Other lines block the draft.",
+        "meeting-follow-up.json", meeting_example,
+        tuple(zip(meeting_team.STEPS, ("meeting_extract", "meeting_compose", "meeting_review"))),
+        runtime_requirements=("langgraph==1.2.25", "langsmith==0.16.6"),
+        support_modules=("local_evidence",)),
 })
 
 

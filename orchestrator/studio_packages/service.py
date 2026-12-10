@@ -10,7 +10,7 @@ from studio_run_status import review_snapshot
 
 from .archive import build_archive
 from .catalog import DEFAULT_RECIPE, Recipe, recipe_for
-from .recipes import campaign_evidence, campaign_team
+from .recipes import campaign_evidence, campaign_team, local_evidence, meeting_team
 from .recipes.release_notes import line, repository
 
 
@@ -20,11 +20,14 @@ class PackageBrief:
     audience: str
     repo: str
     recipe: Recipe
-    application: tuple[str, str, tuple[str, ...]] | None = None
+    application: tuple[str, str] | tuple[str, str, tuple[str, ...]] | None = None
 
     def application_contract(self):
         if self.application is None:
             return {}
+        if self.recipe.id == meeting_team.RECIPE:
+            tenant, meeting = self.application
+            return {"application_scope": {"tenant": tenant, "meeting": meeting}}
         tenant, campaign, sections = self.application
         return {"application_scope": {"tenant": tenant, "campaign": campaign}, "required_sections": list(sections)}
 
@@ -39,8 +42,12 @@ class PackageBrief:
                     and all(section in campaign_evidence.FIELDS for section in sections)
                     and len(set(sections)) == len(sections)):
                 raise ValueError("Invalid campaign scope or required sections.")
+        elif recipe_id == meeting_team.RECIPE:
+            if (type(application) is not tuple or len(application) != 2
+                    or not all(local_evidence.identifier(value) for value in application)):
+                raise ValueError("Select an explicit tenant and meeting ID.")
         elif application is not None:
-            raise ValueError("Scope applies only to Campaign Brief Team.")
+            raise ValueError("This Studio recipe does not accept an application scope.")
         return cls(line(name, 80), line(audience, 100), repository(repo), recipe_for(recipe_id), application)
 
     def requirements(self):

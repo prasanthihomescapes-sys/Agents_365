@@ -44,12 +44,16 @@ def build_archive(brief, planning, recipe):
 The build receipt proves the Studio planning step, not independent acceptance,
 release approval, deployment readiness, or authority to modify a repository.
 The package runs versioned deterministic skills: {skills}.
-The input is operator-supplied evidence, not independently verified GitHub data.
+The input is operator-supplied evidence, not independently verified data.
 Nothing is published, merged, or sent. Manifest hashes identify package bytes;
 they are not signatures or an approval.
 """
-    example = (recipe.example(scope, contract["application_scope"], contract["required_sections"])
-               if brief.application else recipe.example(scope))
+    if "required_sections" in contract:
+        example = recipe.example(scope, contract["application_scope"], contract["required_sections"])
+    elif "application_scope" in contract:
+        example = recipe.example(scope, contract["application_scope"])
+    else:
+        example = recipe.example(scope)
     files = {
         "README.md": readme.encode(), "agent.py": (ASSETS / f"{recipe.file}.py").read_bytes(),
         "contract.json": doc(contract), "example.json": doc(example),

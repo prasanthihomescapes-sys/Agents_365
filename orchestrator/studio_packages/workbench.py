@@ -6,6 +6,7 @@ from .catalog import RECIPES
 from .service import export_package
 from .recipes.campaign_evidence import FIELDS
 from .recipes.campaign_team import RECIPE as CAMPAIGN_TEAM
+from .recipes.meeting_team import RECIPE as MEETING_TEAM
 
 
 def render_package_workflow():
@@ -23,6 +24,10 @@ def render_package_workflow():
             campaign = st.text_input("Campaign ID", value="fictional-campaign", max_chars=64)
             sections = st.multiselect("Required brief sections", FIELDS, default=FIELDS[:3])
             application = (tenant, campaign, tuple(sections))
+        if recipe_id == MEETING_TEAM:
+            tenant = st.text_input("Tenant ID", max_chars=64)
+            meeting = st.text_input("Meeting ID", max_chars=64)
+            application = (tenant, meeting)
         package_submit = st.button("Build runnable agent", type="primary")
     package_brief = (package_name, package_audience, package_repo, recipe_id, application)
     if st.session_state.get("studio_agent_package_brief") != package_brief:
@@ -42,7 +47,7 @@ def render_package_workflow():
         st.success("Runnable agent ready. Includes a contract, example and tests.")
         st.download_button("Download agent ZIP", file, file_name=f"studio-{recipe_id.replace('@', '-v')}-agent.zip",
                            mime="application/zip")
-        if recipe_id == CAMPAIGN_TEAM:
+        if RECIPES[recipe_id].runtime_requirements:
             st.caption("The ZIP needs Python with the listed LangGraph dependencies already installed.")
         st.code("python -m unittest -v\npython agent.py example.json", language="bash")
         if recipe_id == CAMPAIGN_TEAM:
