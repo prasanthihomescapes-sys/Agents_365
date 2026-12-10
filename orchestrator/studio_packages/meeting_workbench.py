@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import streamlit as st
 
 from .archive import doc
+from .meeting_action_form import clear_meeting_form, render_meeting_form
 from .recipes.local_evidence import LIMIT, parse
 from .recipes.meeting_team import run
 
@@ -19,10 +20,15 @@ def clear_meeting_preview():
     st.session_state.pop(RUN, None)
 
 
+def clear_meeting_session():
+    clear_meeting_form()
+    clear_meeting_preview()
+
+
 def review_meeting(package):
     st.subheader("Draft meeting actions")
     if st.get_option("server.address") not in ("127.0.0.1", "::1", "localhost"):
-        clear_meeting_preview()
+        clear_meeting_session()
         st.info("Pasting notes requires Studio to bind to localhost. No notes were processed.")
         return
     # Only the just-built archive supplies the contract, never operator input.
@@ -31,16 +37,21 @@ def review_meeting(package):
     scope = contract["application_scope"]
     st.text(f"Tenant: {scope['tenant']} · Meeting: {scope['meeting']}")
     st.caption("Use fictional or non-sensitive notes. Nothing is sent or scheduled.")
-    st.code("ACTION | M-17 | Nila | 2026-12-14 | Send the sample list.\n"
-            "AMEND | M-17 | Nila | 2026-12-16 | Send the sample list.", language=None)
     package_pin = sha256(package).hexdigest()
-    notes = st.text_area("Structured meeting notes", max_chars=24000, key=f"{NOTES}_{package_pin}",
-                         help="Use ACTION to create an item and AMEND to replace its current details.")
+    mode = st.radio("How to enter meeting actions", ("Paste structured notes", "Use action-entry form"),
+                    key=f"studio_meeting_mode_{package_pin}")
+    if mode == "Use action-entry form":
+        notes = render_meeting_form(package_pin)
+    else:
+        st.code("ACTION | M-17 | Nila | 2026-12-14 | Send the sample list.\n"
+                "AMEND | M-17 | Nila | 2026-12-16 | Send the sample list.", language=None)
+        notes = st.text_area("Structured meeting notes", max_chars=24000, key=f"{NOTES}_{package_pin}",
+                             help="Use ACTION to create an item and AMEND to replace its current details.")
     source = doc({"repository": contract["repository"], "scope": scope, "notes": notes})
     valid = bool(notes.strip()) and len(source) <= LIMIT
     if notes and len(source) > LIMIT:
         st.warning("The encoded notes exceed 32 KB. Shorten them before preparing a draft.")
-    pin = (package_pin, sha256(source).hexdigest()) if valid else None
+    pin = (package_pin, mode, sha256(source).hexdigest()) if valid else None
     if st.session_state.get(RUN, (None,))[0] != pin:
         clear_meeting_preview()
     if st.button("Prepare meeting actions", disabled=not valid, key=PREPARE):

@@ -458,3 +458,10 @@ the source lines and download the draft and its exact input separately. Either
 a change to the notes or a change to the build invalidates the displayed draft.
 The input and report both contain source text; keep them private. This mode is
 not available on a publicly bound Studio.
+
+Alternatively choose **Use action-entry form**. Save a new action by entering an
+ID, owner, due date, and details. To revise an entry, choose **Correct an action**
+and use the same ID. The draft uses only saved entries, retains the original
+and corrected lines, and never takes action outside Studio. **Remove last
+entry** undoes the last saved entry. Entries are local to the current Studio
+session and build; download the exact input if you need to keep them.

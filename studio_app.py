@@ -14,7 +14,7 @@ from engineering_roles import CATALOG, DATA_TYPE, REVISION_VERSION, VERSION, WOR
 from engineering_studio import run_studio, sample_brief, studio_job_id
 from studio_acceptance import read_acceptance
 from studio_packages.campaign_workbench import clear_campaign_review, render_campaign_resume
-from studio_packages.meeting_workbench import clear_meeting_preview
+from studio_packages.meeting_workbench import clear_meeting_session
 from studio_packages.pilot_observation_workbench import clear_pilot, render_pilot_observation
 from studio_packages.review_workbench import render_release_review
 from studio_packages.workbench import render_package_workflow
@@ -58,7 +58,7 @@ workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-
                     horizontal=True, key="studio_workflow", on_change=clear_campaign_review)
 
 if workflow != "Build an agent":
-    clear_meeting_preview()
+    clear_meeting_session()
 
 if workflow == "Record Pilot Observations":
     render_pilot_observation()
