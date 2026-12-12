@@ -184,7 +184,14 @@ class Orchestrator:
 
     def claim(self):
         now = time.time()
+        candidate = self.db.execute(
+            "SELECT 1 FROM tasks WHERE status='queued' OR (status='running' AND expires<=?) LIMIT 1",
+            (now,),
+        ).fetchone()
+        if not candidate:
+            return None
         with self.tx():
+            now = max(now, time.time())
             expired = self.db.execute("SELECT id,attempts FROM tasks WHERE status='running' AND expires<=?", (now,)).fetchall()
             for row in expired:
                 status = "queued" if row["attempts"] < 2 else "failed"
@@ -248,6 +255,8 @@ class Orchestrator:
         max_attempts=2
         plan=None
         generation=None
+        identity=None
+        pending_events=[]
         try:
             route_key,agent,mode,rule_id = self.route(task)
             contract,handler,evaluator = self.registry.entries[agent]
@@ -271,11 +280,24 @@ class Orchestrator:
                 self.db.execute("INSERT INTO attempt_plans VALUES (?,?,?,?,?,?)",
                                 (task["id"],task["attempts"],identity,fingerprint(plan),encode(plan),time.time()))
                 self.event("plan_frozen",task=task["id"],attempt=task["attempts"],agent_identity=identity,plan_hash=fingerprint(plan))
+                self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,step="execute",phase="started")
+            start_recorded=True
             def record(event):
-                with self.tx():
-                    self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,**event)
+                nonlocal start_recorded
+                if start_recorded and event=={"step":"execute","phase":"started"}:
+                    start_recorded=False
+                    return
+                pending_events.append((time.time(),event))
             def permitted():
-                return self.adapter_generation(agent)==(True,generation) and self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",(task["id"],task["lease"],time.time())).fetchone() is not None
+                now=time.time()
+                if now>=task["expires"]:
+                    return False
+                return self.db.execute(
+                    "SELECT 1 FROM tasks t LEFT JOIN adapter_controls ac ON ac.agent=? "
+                    "WHERE t.id=? AND t.lease=? AND t.status='running' AND t.expires>? "
+                    "AND COALESCE(ac.enabled,1)=1 AND COALESCE(ac.generation,0)=?",
+                    (agent,task["id"],task["lease"],now,generation),
+                ).fetchone() is not None
             def invoke(payload):
                 if not permitted(): raise AdapterStopped("disabled or stale lease")
                 if isinstance(handler,ProcessAdapter): return handler.invoke(payload,permitted)
@@ -315,6 +337,11 @@ class Orchestrator:
                  task["id"],task["lease"],time.time()))
             if cur.rowcount != 1:
                 raise RuntimeError("Lost lease; stale result discarded")
+            for at,ev in pending_events:
+                self.db.execute(
+                    "INSERT INTO events(at,event,details) VALUES (?,?,?)",
+                    (at,"operation",encode({"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,**ev})),
+                )
             self.event("execution",task=task["id"],agent=agent,mode=mode,status=status,elapsed_ms=elapsed,error=error)
             if rule_id and status in ("failed","queued","blocked"):
                 self._revoke(rule_id,"execution_failure")
