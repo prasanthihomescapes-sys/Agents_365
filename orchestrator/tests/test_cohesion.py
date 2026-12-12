@@ -52,3 +52,13 @@ class CohesionTests(unittest.TestCase):
         out=json.loads(self.o.get(t)["output"])
         self.assertEqual(len(out["records"]),1)
         self.assertEqual(out["records"][0]["owner"],"A")
+    def test_risk_as_of_calendar_date_validation(self):
+        row={"id":"r1","task":"Report","owner":"A","deadline":"next Friday","evidence":"Report"}
+        for bad in ("2026-02-31","2026-02-29","2026-13-01","0000-01-01","20260228"):
+            with self.subTest(date=bad):
+                with self.assertRaises(ValueError):
+                    self.o.submit("commitments.risk",{"records":[row],"as_of":bad},"risk-bad-"+bad)
+        t=self.o.submit("commitments.risk",{"records":[row],"as_of":"2024-02-29"},"risk-leap")
+        self.drain()
+        self.assertEqual(self.o.get(t)["status"],"succeeded")
+        self.assertEqual(json.loads(self.o.get(t)["output"])["flags"],[{"id":"r1","code":"deadline_requires_resolution"}])

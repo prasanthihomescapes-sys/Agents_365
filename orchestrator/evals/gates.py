@@ -1,5 +1,7 @@
 """Independent, deterministic execution gates. No model or agent self-grading."""
-from jsonschema import validate
+from jsonschema import FormatChecker, validate
+
+FORMAT_CHECKER=FormatChecker()
 
 def grade(contract, plan, actual, payload, output, rubric):
     expected=plan["steps"]
@@ -9,7 +11,7 @@ def grade(contract, plan, actual, payload, output, rubric):
             "output_schema":False,"rubric":False}
     details={}
     try:
-        validate(output,contract.output_schema)
+        validate(output,contract.output_schema,format_checker=FORMAT_CHECKER)
         checks["output_schema"]=True
         result=rubric(payload,output)
         if isinstance(result,dict) and type(result.get("passed")) is bool:
