@@ -417,6 +417,40 @@ class Orchestrator:
         return [dict(row) for row in self.db.execute("""SELECT agent,mode,status,count(*) AS tasks,
                 round(avg(elapsed_ms),1) AS avg_ms FROM tasks GROUP BY agent,mode,status ORDER BY agent,mode,status""")]
 
+    def list_tasks(self,status=None,kind=None,limit=50):
+        if type(limit) is not int or limit < 1:
+            raise ValueError("Limit must be a positive integer")
+        sql="SELECT id,status,kind,agent,attempts,created,error FROM tasks"
+        clauses,args=[],[]
+        if status is not None:
+            clauses.append("status=?"); args.append(status)
+        if kind is not None:
+            clauses.append("kind=?"); args.append(kind)
+        if clauses:
+            sql+=" WHERE "+" AND ".join(clauses)
+        sql+=" ORDER BY id ASC LIMIT ?"
+        args.append(limit)
+        return [dict(row) for row in self.db.execute(sql,args).fetchall()]
+
+    def list_events(self,event=None,task_id=None,limit=50):
+        if type(limit) is not int or limit < 1:
+            raise ValueError("Limit must be a positive integer")
+        sql="SELECT id,at,event,details FROM events"
+        clauses,args=[],[]
+        if event is not None:
+            clauses.append("event=?"); args.append(event)
+        if task_id is not None:
+            clauses.append("json_extract(details,'$.task')=?"); args.append(task_id)
+        if clauses:
+            sql+=" WHERE "+" AND ".join(clauses)
+        sql+=" ORDER BY id DESC LIMIT ?"
+        args.append(limit)
+        return [{"id":row["id"],"at":row["at"],"event":row["event"],"details":json.loads(row["details"])}
+                for row in self.db.execute(sql,args).fetchall()]
+
+    def queue_counts(self):
+        return {row["status"]:row["count"] for row in self.db.execute("SELECT status,count(*) AS count FROM tasks GROUP BY status ORDER BY status").fetchall()}
+
     def get(self,task_id):
         row=self.db.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         return dict(row) if row else None

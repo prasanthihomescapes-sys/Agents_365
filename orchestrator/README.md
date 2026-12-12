@@ -78,11 +78,15 @@ From orchestrator/ after installing requirements:
 ```sh
 python client_cli.py --root ./private/client-a --client client-a --edition enterprise sample life-management --occurrence demo-1
 python client_cli.py --root ./private/client-a --client client-a --edition enterprise run personal
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise drain personal --max-tasks 10
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise list personal --status review
 python client_cli.py --root ./private/client-a --client client-a --edition enterprise show personal 1
 python client_cli.py --root ./private/client-a --client client-a --edition enterprise review personal 1 --owner local-owner --accept
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise events personal --event deduplicated
+python client_cli.py --root ./private/client-a --client client-a --edition enterprise metrics personal
 python client_cli.py --root ./private/client-a --client client-a --edition enterprise status
 ```
-Use the actual returned task ID. Publish authorized JSON using publish DOMAIN KIND --source SOURCE --occurrence ID --file FILE. Use recover to dispatch signals interrupted between ingress and queue submission. Source and owner labels are not authenticated. Signal identity is domain/source/occurrence/kind; changed content under the same signal identity is rejected. Distinct legitimate occurrences create distinct tasks. The same business occurrence across different source identifiers is not automatically deduplicated.
+Use the actual returned task ID. Publish authorized JSON using `publish DOMAIN KIND --source SOURCE --occurrence ID --file FILE`. Use `drain DOMAIN [--max-tasks N]` to process queued tasks up to a finite cap (default 100), `list DOMAIN [--status STATUS] [--kind KIND] [--limit N]` to inspect task summaries without raw payloads, `events DOMAIN [--event EVENT] [--task-id ID] [--limit N]` to inspect recent audit events, `metrics DOMAIN` to view task latency and attempt metrics, and `status` to view adapter states, attempt metrics, and `queue_counts` per domain. Use `recover` to dispatch signals interrupted between ingress and queue submission. Source and owner labels are not authenticated. Signal identity in `signals` is `domain/source/occurrence/kind`; changed content under the same signal identity is rejected. Distinct legitimate occurrences create distinct tasks. Identical `(kind, payload, occurrence)` tuples published across different `source` labels deduplicate to one shared task and log a `deduplicated` event while recording each source delivery in `signals` (cross-source payload conflicts with different payloads for the same occurrence are not rejected).
 
 ### Docker fictional demo
 
