@@ -1,9 +1,16 @@
 """First downstream contract: Meeting-to-Action."""
 import sys
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"meeting-to-action"))
-from agent import SAMPLE, build_graph
 from core import Contract, Registry
+
+def __getattr__(name):
+    if name == "SAMPLE":
+        meeting_dir = str(Path(__file__).resolve().parents[1] / "meeting-to-action")
+        if meeting_dir not in sys.path:
+            sys.path.insert(0, meeting_dir)
+        from agent import SAMPLE
+        return SAMPLE
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 INPUT={"type":"object","properties":{"transcript":{"type":"string","minLength":1,"maxLength":24000},"demo":{"type":"boolean"},"model":{"type":"string","maxLength":100}},"required":["transcript","demo"],"additionalProperties":False}
 OUTPUT={"type":"object","properties":{"accepted":{"type":"array","items":{"type":"object","required":["kind","text","owner","deadline","evidence"],"properties":{k:{"type":"string"} for k in ["kind","text","owner","deadline","evidence"]},"additionalProperties":False}},"issues":{"type":"array","items":{"type":"string"}},"minutes":{"type":"string"},"email":{"type":"string"}},"required":["accepted","issues","minutes","email"],"additionalProperties":False}
