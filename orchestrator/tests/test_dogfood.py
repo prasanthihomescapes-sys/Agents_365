@@ -1,0 +1,323 @@
+"""Regression and end-to-end tests for the self-hosted Ollama dogfooding runner."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from jsonschema import validate
+
+from domain_contracts import SPECS
+from dogfood_runner import (
+    OLLAMA_UNAVAILABLE_ERROR,
+    SIX_AGENTS,
+    ensure_outside_repo,
+    poll_once,
+    run_dogfood_once,
+)
+from repo_signals import build_domain_signals
+from signal_bus import Client
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ORCH_DIR = Path(__file__).resolve().parents[1]
+
+
+def _extract_grounded_items(transcript):
+    """Build strictly grounded items directly from verbatim lines of the transcript."""
+    items = []
+    for raw_line in transcript.splitlines():
+        line = raw_line.strip()
+        if not line or ":" not in line:
+            continue
+        speaker, rest = line.split(":", 1)
+        speaker = speaker.strip()
+        rest = rest.strip()
+        due_match = re.search(r"\bby\s+(\d{4}-\d{2}-\d{2})\b", rest)
+        deadline = due_match.group(1) if due_match else ""
+        low = rest.lower()
+        if "approved" in low:
+            items.append(
+                {
+                    "kind": "decision",
+                    "text": rest.rstrip("."),
+                    "owner": "",
+                    "deadline": "",
+                    "evidence": line,
+                }
+            )
+        elif "i will " in low:
+            items.append(
+                {
+                    "kind": "action",
+                    "text": rest.rstrip("."),
+                    "owner": speaker,
+                    "deadline": deadline,
+                    "evidence": line,
+                }
+            )
+        elif "need to" in low or "still need" in low:
+            items.append(
+                {
+                    "kind": "question",
+                    "text": rest.rstrip("."),
+                    "owner": "",
+                    "deadline": "",
+                    "evidence": line,
+                }
+            )
+    return items
+
+
+class _LoopbackOllamaServer:
+    """Minimal loopback HTTP server speaking Ollama's /api/chat contract."""
+
+    def __init__(self):
+        self.requests = []
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    body = json.dumps({"models": [{"name": "qwen2.5:3b"}]}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                parent.requests.append(payload)
+                user_msg = next(
+                    (m["content"] for m in payload.get("messages", []) if m.get("role") == "user"),
+                    "{}",
+                )
+                data = json.loads(user_msg)
+                items = _extract_grounded_items(data.get("transcript", ""))
+                body = json.dumps(
+                    {"message": {"role": "assistant", "content": json.dumps({"items": items})}}
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 11434), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+class DogfoodRunnerTests(unittest.TestCase):
+    def test_real_repo_signals_conform_to_all_six_contracts(self):
+        signals, meta = build_domain_signals(
+            REPO_ROOT,
+            ref="HEAD",
+            as_of="2026-12-11",
+            model="qwen2.5:3b",
+            pr_summaries=[{"number": 42, "title": "Add polling runner", "sha": "abc1234", "ref": "pr-42"}],
+        )
+        self.assertEqual(set(signals), set(SIX_AGENTS))
+        self.assertEqual(len(meta["commit_sha"]), 40)
+        for agent_name, (domain, kind, payload) in signals.items():
+            spec_domain, spec_kind, in_schema, _ = SPECS[agent_name]
+            self.assertEqual(domain, spec_domain)
+            self.assertEqual(kind, spec_kind)
+            validate(payload, in_schema)
+        exec_payload = signals["executive-operations"][2]
+        self.assertIs(exec_payload["demo"], False)
+        self.assertEqual(exec_payload["model"], "qwen2.5:3b")
+        self.assertLessEqual(len(exec_payload["transcript"]), 24000)
+
+        with tempfile.TemporaryDirectory(prefix="agents365-sig-") as tmp:
+            client = Client(tmp, "dogfood-test", "enterprise")
+            try:
+                domain, kind, payload = signals["personal-finance"]
+                with self.assertRaises(ValueError):
+                    client.publish("business", "repo-dogfood", "cross-domain", kind, payload)
+                self.assertEqual(domain, "personal")
+            finally:
+                client.close()
+
+    def test_rejects_state_root_inside_repository(self):
+        with self.assertRaises(ValueError):
+            ensure_outside_repo(REPO_ROOT / "private-state", REPO_ROOT)
+        with self.assertRaises(ValueError):
+            run_dogfood_once(REPO_ROOT, REPO_ROOT / "private-state")
+
+    def test_live_loopback_ollama_six_agents_and_owner_review(self):
+        with _LoopbackOllamaServer() as ollama, tempfile.TemporaryDirectory(prefix="agents365-live-") as tmp:
+            summary = run_dogfood_once(
+                REPO_ROOT,
+                tmp,
+                client_id="dogfood-live",
+                ref="HEAD",
+                model="qwen2.5:3b",
+                as_of="2026-12-11",
+            )
+            self.assertEqual(summary["counts"], {"total": 6, "review": 6, "blocked": 0, "failed": 0, "rubric_passed": 6})
+            self.assertTrue(ollama.requests)
+            self.assertEqual(ollama.requests[0]["model"], "qwen2.5:3b")
+            self.assertIs(ollama.requests[0]["stream"], False)
+
+            exec_info = summary["agents"]["executive-operations"]
+            self.assertEqual(exec_info["status"], "review")
+            self.assertTrue(exec_info["evaluation"]["passed"])
+            self.assertTrue(exec_info["evaluation"]["rubric_result"]["semantic_review_required"])
+            self.assertTrue(exec_info["output"]["meeting"]["accepted"])
+
+            # Separate personal and business SQLite databases outside the repository.
+            db_root = Path(tmp) / "db"
+            self.assertTrue((db_root / "personal" / "state.db").is_file())
+            self.assertTrue((db_root / "business" / "state.db").is_file())
+
+            # Review bundle and CHECKPOINTS draft exist and cite exact commit SHA, model, and pass count.
+            for key in ("html", "markdown", "checkpoint_draft", "json"):
+                self.assertTrue(Path(summary["bundle_paths"][key]).is_file())
+            cp_text = Path(summary["bundle_paths"]["checkpoint_draft"]).read_text(encoding="utf-8")
+            self.assertIn(summary["metadata"]["commit_sha"], cp_text)
+            self.assertIn("qwen2.5:3b", cp_text)
+            self.assertIn("6/6", cp_text)
+            self.assertIn("semantic_review_required=true", cp_text)
+
+            # Owner explicitly reviews via client_cli.py (--accept and --no-accept).
+            exec_tid = str(exec_info["task_id"])
+            life_tid = str(summary["agents"]["life-management"]["task_id"])
+            base_cli = [
+                sys.executable,
+                "client_cli.py",
+                "--root",
+                str(db_root),
+                "--client",
+                "dogfood-live",
+                "--edition",
+                "enterprise",
+            ]
+            subprocess.run(
+                base_cli + ["review", "business", exec_tid, "--owner", "repo-owner", "--accept"],
+                cwd=str(ORCH_DIR),
+                check=True,
+                stdout=subprocess.PIPE,
+            )
+            subprocess.run(
+                base_cli + ["review", "personal", life_tid, "--owner", "repo-owner", "--no-accept"],
+                cwd=str(ORCH_DIR),
+                check=True,
+                stdout=subprocess.PIPE,
+            )
+            exec_after = json.loads(
+                subprocess.run(
+                    base_cli + ["show", "business", exec_tid],
+                    cwd=str(ORCH_DIR),
+                    check=True,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                ).stdout
+            )
+            life_after = json.loads(
+                subprocess.run(
+                    base_cli + ["show", "personal", life_tid],
+                    cwd=str(ORCH_DIR),
+                    check=True,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                ).stdout
+            )
+            self.assertEqual(exec_after["status"], "succeeded")
+            self.assertEqual(life_after["status"], "rejected")
+
+    def test_ollama_offline_isolates_executive_failure(self):
+        with tempfile.TemporaryDirectory(prefix="agents365-offline-") as tmp:
+            summary = run_dogfood_once(
+                REPO_ROOT,
+                tmp,
+                client_id="dogfood-offline",
+                ref="HEAD",
+                model="qwen2.5:3b",
+                as_of="2026-12-11",
+            )
+            self.assertEqual(summary["counts"], {"total": 6, "review": 5, "blocked": 0, "failed": 1, "rubric_passed": 5})
+            exec_info = summary["agents"]["executive-operations"]
+            self.assertEqual(exec_info["status"], "failed")
+            self.assertEqual(exec_info["diagnostic_error"], OLLAMA_UNAVAILABLE_ERROR)
+            for name in SIX_AGENTS:
+                if name == "executive-operations":
+                    continue
+                self.assertEqual(summary["agents"][name]["status"], "review")
+                self.assertTrue(summary["agents"][name]["evaluation"]["passed"])
+
+    def test_adapter_kill_switch_isolates_disabled_agent(self):
+        with tempfile.TemporaryDirectory(prefix="agents365-kill-") as tmp:
+            db_root = Path(tmp) / "db"
+            client = Client(db_root, "dogfood-kill", "enterprise")
+            try:
+                client.domains["business"].set_adapter(
+                    "executive-operations@1", False, "owner", "maintenance kill switch"
+                )
+            finally:
+                client.close()
+
+            summary = run_dogfood_once(
+                REPO_ROOT,
+                tmp,
+                client_id="dogfood-kill",
+                ref="HEAD",
+                model="qwen2.5:3b",
+                as_of="2026-12-11",
+            )
+            self.assertEqual(summary["counts"], {"total": 6, "review": 5, "blocked": 1, "failed": 0, "rubric_passed": 5})
+            self.assertEqual(summary["agents"]["executive-operations"]["status"], "blocked")
+            for name in SIX_AGENTS:
+                if name == "executive-operations":
+                    continue
+                self.assertEqual(summary["agents"][name]["status"], "review")
+
+    def test_poll_once_deduplicates_unchanged_commit(self):
+        with tempfile.TemporaryDirectory(prefix="agents365-poll-") as tmp:
+            db_root = Path(tmp) / "db"
+            client = Client(db_root, "dogfood-poll", "enterprise")
+            try:
+                client.domains["business"].set_adapter(
+                    "executive-operations@1", False, "owner", "fast poll dedup test"
+                )
+            finally:
+                client.close()
+
+            first = poll_once(
+                REPO_ROOT,
+                tmp,
+                client_id="dogfood-poll",
+                ref="HEAD",
+                do_fetch=False,
+            )
+            self.assertEqual(len(first), 1)
+            second = poll_once(
+                REPO_ROOT,
+                tmp,
+                client_id="dogfood-poll",
+                ref="HEAD",
+                do_fetch=False,
+            )
+            self.assertEqual(second, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

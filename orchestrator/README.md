@@ -97,4 +97,12 @@ Personal, Executive, Business and Enterprise editions are static registry allowl
 
 Public dashboard: streamlit run streamlit_app.py from repository root. It executes fictional fixtures via adapters in temporary DBs, exposes edition selection and simulated kill switches, and accepts no private data. Real notifications, read-only connectors, actual travel planning, live financial sources, market research, durable private dashboard, automated cross-domain scheduling and signed independent eval release gates are pending. Executive internal stages are not yet separately observed by the policy gate; the whole adapter invocation is recorded. Independent rubric code and golden fixtures exist; independent deployment and complete prose verification remain pending.
 
-Tests: python -m unittest discover -s tests -v from orchestrator/. See tests/test_domains.py for six golden transactions, scope denial, distinct occurrences, adapter disable and stale-generation acceptance prevention. CI results must be verified separately.
+Tests: python -m unittest discover -s tests -v from orchestrator/. See tests/test_domains.py for six golden transactions, scope denial, distinct occurrences, adapter disable and stale-generation acceptance prevention, and tests/test_dogfood.py for repository signal extraction, live loopback Ollama verification, offline failure isolation, and polling deduplication. CI results must be verified separately.
+
+### Self-hosted Ollama dogfooding runner
+To continuously verify all six domain agents against real repository artifacts (commits, ADRs, checkpoints, learning KB entries, and optional read-only GitHub PR summaries) with live loopback Ollama (`demo=False` for `executive-operations`):
+```sh
+ollama pull qwen2.5:3b
+python orchestrator/dogfood_runner.py --state-root /var/tmp/agents365-dogfood --model qwen2.5:3b --once
+```
+Omit `--once` to poll continuously (`--poll-seconds 60`, `--ref origin/main`). State databases (`db/personal/state.db`, `db/business/state.db`) and static owner review bundles (`reports/<timestamp>_<sha>/review_report.html`, `review_report.md`, `CHECKPOINTS_DRAFT.md`) are stored strictly outside the repository working tree. All tasks remain in `review` state until the owner runs `client_cli.py review` with `--accept` or `--no-accept`.
