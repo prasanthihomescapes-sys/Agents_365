@@ -9,6 +9,17 @@ from core import Orchestrator
 from adapters import registry,SAMPLE
 from workflow import advance
 
+def run_worker(orchestrator,sleep=time.sleep,max_polls=None):
+    delay=0.5
+    polls=0
+    while max_polls is None or polls<max_polls:
+        polls+=1
+        if orchestrator.run_one() is None:
+            sleep(delay)
+            delay=min(delay*2,5.0)
+        else:
+            delay=0.5
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--client",required=True)
@@ -37,8 +48,7 @@ def main():
         out=o.submit("meeting.minutes",{"transcript":SAMPLE if a.demo else a.file.read_text(encoding="utf-8"),"demo":a.demo,"model":a.model},a.idempotency_key or uuid4().hex)
     elif a.command=="run": out=o.run_one()
     elif a.command=="worker":
-        while True:
-            if o.run_one() is None: time.sleep(2)
+        run_worker(o)
     elif a.command=="metrics": out=o.metrics()
     elif a.command=="adapters": out=o.adapter_status()
     elif a.command=="adapter-control": out=o.set_adapter(a.agent,a.enabled,a.owner,a.reason)

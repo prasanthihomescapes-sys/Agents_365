@@ -32,13 +32,21 @@ class ProcessAdapter:
                     data=json.dumps(payload,ensure_ascii=False).encode()
                     # communicate manages stdin without blocking the polling loop indefinitely.
                     first=True
+                    poll_interval=0.2
+                    max_poll_interval=1.0
+                    next_check=start+poll_interval
                     while True:
-                        if not permitted(): raise AdapterStopped("disabled during execution")
-                        if time.monotonic()-start>=self.timeout: raise AdapterTimeout("adapter deadline")
+                        now=time.monotonic()
+                        if now>=next_check:
+                            if not permitted(): raise AdapterStopped("disabled during execution")
+                            poll_interval=min(poll_interval*2,max_poll_interval)
+                            next_check=now+poll_interval
+                        if now-start>=self.timeout: raise AdapterTimeout("adapter deadline")
                         if os.fstat(stdout.fileno()).st_size>1_000_000 or os.fstat(stderr.fileno()).st_size>1_000_000:
                             raise AdapterFailure("worker output exceeds limit")
                         try:
-                            proc.communicate(input=data if first else None,timeout=0.2)
+                            wait=min(0.2,max(0.0,next_check-now))
+                            proc.communicate(input=data if first else None,timeout=wait)
                             break
                         except subprocess.TimeoutExpired:
                             first=False
