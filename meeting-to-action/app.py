@@ -1,5 +1,6 @@
 import streamlit as st
 from agent import SAMPLE, build_graph
+from ui_helpers import demote_markdown_headings
 st.set_page_config(page_title='Meeting-to-Action',page_icon='📋')
 st.title('Meeting-to-Action')
 st.caption('Local-first · Evidence-grounded · Draft only')
@@ -19,7 +20,7 @@ if result:
     if result['issues']: st.error('Some items were rejected: '+'; '.join(result['issues']))
     a,b,c=st.tabs(['Minutes','Action ledger','Email draft'])
     with a:
-        st.markdown(result['minutes'],unsafe_allow_html=False)
+        st.markdown(demote_markdown_headings(result['minutes'], min_level=2), unsafe_allow_html=False)
         st.download_button('Export minutes',result['minutes'],'minutes.md')
     with b:
         actions=[i for i in result['accepted'] if i['kind']=='action']
