@@ -12,11 +12,12 @@ D={"type":"string","pattern":r"^\d{4}-\d{2}-\d{2}$"}
 CUR={"type":"string","pattern":"^[A-Z]{3}$"}
 ID={"type":"string","minLength":1,"maxLength":128}
 BRIEF=obj({"commitments":I,"risk_flags":I,"drafts":I,"commitment_ids":arr(S),"unavailable":arr(S),"status":{"const":"draft"}})
+EXEC_IN={"type":"object","properties":{"transcript":{"type":"string","minLength":1,"maxLength":24000},"demo":B,"as_of":D,"model":{"type":"string","maxLength":100}},"required":["transcript","demo","as_of"],"additionalProperties":False}
 SPECS={
  "life-management":("personal","life.reminders",obj({"as_of":D,"tasks":arr(obj({"id":ID,"category":{"enum":["bill","exercise","travel","family","errand","renewal","other"]},"due":D,"lead_days":I,"done":B}))}),obj({"reminders":arr(obj({"id":ID,"category":S,"days_remaining":N}))})),
  "personal-finance":("personal","finance.summary",obj({"currency":CUR,"budget_minor":I,"expenses":arr(obj({"id":ID,"amount_minor":I}))}),obj({"currency":CUR,"expense_total_minor":N,"remaining_minor":N})),
  "learning-growth":("personal","learning.progress",obj({"modules":arr(obj({"id":ID,"done":B}))}),obj({"completed":I,"total":I,"completion_bps":I,"next_module":{"type":["string","null"]}})),
- "executive-operations":("business","executive.meeting",obj({"transcript":{"type":"string","minLength":1,"maxLength":24000},"demo":B,"as_of":D}),obj({"meeting":OUTPUT,"records":RECORDS,"flags":FLAGS,"drafts":DRAFTS,"brief":BRIEF})),
+ "executive-operations":("business","executive.meeting",EXEC_IN,obj({"meeting":OUTPUT,"records":RECORDS,"flags":FLAGS,"drafts":DRAFTS,"brief":BRIEF})),
  "business-growth":("business","growth.pipeline",obj({"leads":arr(obj({"id":ID,"stage":{"enum":["open","won","lost"]},"followup_due":B}))}),obj({"leads":I,"won":I,"conversion_bps":I,"followup_ids":arr(ID)})),
  "business-operations":("business","operations.variance",obj({"currency":CUR,"projects":arr(obj({"id":ID,"planned_days":I,"actual_days":I,"planned_cost_minor":I,"actual_cost_minor":I}))}),obj({"currency":CUR,"variances":arr(obj({"id":ID,"schedule_days":N,"cost_minor":N}))})),
 }

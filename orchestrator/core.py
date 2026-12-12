@@ -420,3 +420,35 @@ class Orchestrator:
     def get(self,task_id):
         row=self.db.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         return dict(row) if row else None
+
+    def list_tasks(self,status=None,limit=50):
+        sql="SELECT * FROM tasks"
+        args=[]
+        if status is not None:
+            sql+=" WHERE status=?"; args.append(status)
+        sql+=" ORDER BY id DESC LIMIT ?"; args.append(int(limit))
+        return [dict(row) for row in self.db.execute(sql,args).fetchall()]
+
+    def attempt_plans(self,task_id=None):
+        sql="SELECT * FROM attempt_plans"
+        args=[]
+        if task_id is not None:
+            sql+=" WHERE task_id=?"; args.append(task_id)
+        sql+=" ORDER BY task_id DESC, attempt ASC"
+        return [dict(row) for row in self.db.execute(sql,args).fetchall()]
+
+    def attempt_grades(self,task_id=None):
+        sql="SELECT * FROM attempt_grades"
+        args=[]
+        if task_id is not None:
+            sql+=" WHERE task_id=?"; args.append(task_id)
+        sql+=" ORDER BY task_id DESC, attempt ASC"
+        return [dict(row) for row in self.db.execute(sql,args).fetchall()]
+
+    def list_reviews(self,task_id=None):
+        sql="SELECT * FROM reviews"
+        args=[]
+        if task_id is not None:
+            sql+=" WHERE task_id=?"; args.append(task_id)
+        sql+=" ORDER BY created DESC, task_id DESC"
+        return [dict(row) for row in self.db.execute(sql,args).fetchall()]
