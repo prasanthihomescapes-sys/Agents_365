@@ -16,7 +16,7 @@ if "public_result" in st.session_state:
     a.metric("Decisions", sum(i["kind"]=="decision" for i in result["accepted"]))
     b.metric("Actions", sum(i["kind"]=="action" for i in result["accepted"]))
     c.metric("Open questions", sum(i["kind"]=="question" for i in result["accepted"]))
-    st.markdown(result["minutes"])
+    st.markdown(result["minutes"], unsafe_allow_html=False)
     st.code(result["email"], language=None)
     st.download_button("Export draft minutes", result["minutes"], "minutes.md")
     st.caption("Exact quote checks do not establish semantic entailment. Human review required.")

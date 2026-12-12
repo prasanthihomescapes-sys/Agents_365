@@ -1,4 +1,5 @@
 """Local-only meeting workflow. Transcript content is untrusted data."""
+import re
 from typing import TypedDict
 from chain import extract_items
 from langchain_core.exceptions import OutputParserException
@@ -68,22 +69,37 @@ def route(state: State):
     return 'extract' if state.get('issues') and state.get('attempts',0)<2 else 'draft'
 
 
+_MD_SPECIAL_RE = re.compile(r'([\\\[\]()!#*_`~><|])')
+_NEWLINE_RE = re.compile(r'[\r\n]+')
+
+
+def _escape_md(value: str) -> str:
+    text = _NEWLINE_RE.sub(' ', str(value))
+    return _MD_SPECIAL_RE.sub(r'\\\1', text)
+
+
 def draft(state: State):
     items=state.get('accepted',[])
-    sections={'decision':[], 'action':[], 'question':[]}
+    md_sections={'decision':[], 'action':[], 'question':[]}
+    email_sections={'decision':[], 'action':[], 'question':[]}
     for item in items:
-        detail=item['text']
+        md_detail=_escape_md(item['text'])
+        email_detail=item['text']
         if item['kind']=='action':
-            detail+=f" | Owner: {item['owner'] or 'Unassigned'} | Due: {item['deadline'] or 'Not specified'}"
-        sections[item['kind']].append(detail)
-    minutes=['# Draft meeting minutes', 'Human review required. Exact quotes are checked; semantic accuracy still requires review.', '## Summary', f"{len(sections['decision'])} decisions, {len(sections['action'])} action items, {len(sections['question'])} open questions."]
+            owner=item['owner'] or 'Unassigned'
+            deadline=item['deadline'] or 'Not specified'
+            md_detail+=f" | Owner: {_escape_md(owner)} | Due: {_escape_md(deadline)}"
+            email_detail+=f" | Owner: {owner} | Due: {deadline}"
+        md_sections[item['kind']].append(md_detail)
+        email_sections[item['kind']].append(email_detail)
+    minutes=['# Draft meeting minutes', 'Human review required. Exact quotes are checked; semantic accuracy still requires review.', '## Summary', f"{len(md_sections['decision'])} decisions, {len(md_sections['action'])} action items, {len(md_sections['question'])} open questions."]
     for kind,title in [('decision','Decisions'),('action','Action items'),('question','Open questions')]:
-        minutes+=['## '+title]+(['- '+s for s in sections[kind]] or ['None extracted.'])
-    minutes+=['## Source evidence']+[f"- {i['text']} — {i['evidence']}" for i in items]
-    if state.get('issues'): minutes+=['## Validation warnings']+state['issues']
+        minutes+=['## '+title]+(['- '+s for s in md_sections[kind]] or ['None extracted.'])
+    minutes+=['## Source evidence']+[f"- {_escape_md(i['text'])} — {_escape_md(i['evidence'])}" for i in items]
+    if state.get('issues'): minutes+=['## Validation warnings']+[_escape_md(issue) for issue in state['issues']]
     email=['Subject: Draft meeting follow-up','','Hi team,','','Please review the following draft meeting outcomes:']
     for kind,title in [('decision','Decisions'),('action','Actions'),('question','Open questions')]:
-        email+=['',title+':']+(['- '+s for s in sections[kind]] or ['None extracted.'])
+        email+=['',title+':']+(['- '+s for s in email_sections[kind]] or ['None extracted.'])
     email+=['','Please confirm the details, responsibilities and deadlines before we proceed.','','Thanks']
     return {'minutes':'\n'.join(minutes),'email':'\n'.join(email)}
 
