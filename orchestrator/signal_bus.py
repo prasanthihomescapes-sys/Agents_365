@@ -49,7 +49,7 @@ class Client:
         if not s:raise ValueError("Unknown signal")
         if s["task_id"] is not None:return s["task_id"]
         # Recoverable two-transaction handoff: submission idempotency survives a crash.
-        t=o.submit(s["kind"],json.loads(s["payload"]),"signal:"+sid,occurrence=sid)
+        t=o.submit(s["kind"],json.loads(s["payload"]),"signal:"+sid,occurrence=s["occurrence"])
         with o.tx():
             o.db.execute("UPDATE signals SET task_id=? WHERE id=?",(t,sid))
         return t
