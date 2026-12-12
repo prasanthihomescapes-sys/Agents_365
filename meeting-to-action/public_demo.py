@@ -1,8 +1,16 @@
 """Public demo: fictional fixture only, no arbitrary input or live model."""
+import sys
+from pathlib import Path
 import streamlit as st
 from agent import SAMPLE, build_graph
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from streamlit_theme import apply_caption_contrast_styles
+
 st.set_page_config(page_title="Agents 365 | Meeting-to-Action", page_icon="📋")
+apply_caption_contrast_styles()
 st.title("Meeting-to-Action")
 st.caption("Agents 365 • LangGraph • Human-controlled workflow")
 st.info("Public demonstration: fictional transcript and deterministic extraction. The actual LangGraph workflow runs; no live LLM or private data is used.")
