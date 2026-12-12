@@ -1,11 +1,18 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 import json
+import sys
 import tempfile
+from pathlib import Path
 from uuid import uuid4
 import streamlit as st
 from signal_bus import Client
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
+
+_MEETING_DIR = str(Path(__file__).resolve().parents[1] / "meeting-to-action")
+if _MEETING_DIR not in sys.path:
+    sys.path.insert(0, _MEETING_DIR)
+from ui_helpers import demote_markdown_headings
 
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
@@ -19,7 +26,7 @@ if st.session_state.get("edition")!=edition:
     st.session_state["results"]={}
     st.session_state["grades"]={}
 disabled=st.session_state["disabled"]
-st.subheader("Agent availability")
+st.header("Agent availability")
 cols=st.columns(3)
 for i,name in enumerate(EDITIONS[edition]):
     with cols[i%3]:
@@ -45,6 +52,7 @@ if st.button("Run fictional golden transactions",type="primary"):
     st.session_state["results"]=results;st.session_state["grades"]=grades
 results=st.session_state["results"]
 if results:
+    st.header("Run results")
     st.caption("Last run results. Toggle controls and rerun to demonstrate isolation.")
     a,b,c=st.columns(3)
     a.metric("Evaluated drafts",sum(x["state"]=="review" for x in results.values()))
@@ -60,9 +68,9 @@ if results:
                     if row["result"] is not None:
                         if name=="executive-operations":
                             meeting=row["result"]["meeting"]
-                            st.markdown("**Draft meeting minutes**")
-                            st.markdown(meeting["minutes"],unsafe_allow_html=False)
-                            st.markdown("**Draft follow-up email**")
+                            st.subheader("Draft meeting minutes")
+                            st.markdown(demote_markdown_headings(meeting["minutes"], min_level=4, strip_leading_h1=True), unsafe_allow_html=False)
+                            st.subheader("Draft follow-up email")
                             st.code(meeting["email"],language=None)
                         st.json(row["result"])
                     if row["error"]:st.write("Reason:",row["error"])
