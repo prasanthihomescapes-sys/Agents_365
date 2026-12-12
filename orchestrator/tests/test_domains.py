@@ -1,6 +1,8 @@
 import json
 import tempfile
+import time
 import unittest
+from core import encode, fingerprint
 from signal_bus import Client
 from evals.golden_domains import CASES
 from evals.meeting import GOLDEN_ITEMS, FIELDS
@@ -50,3 +52,22 @@ class DomainTests(unittest.TestCase):
             c=Client(root,"p","personal")
             try:self.assertEqual(set(c.domains),{"personal"})
             finally:c.close()
+    def test_recover_uses_undispatched_index_and_dispatches(self):
+        for domain,o in self.c.domains.items():
+            plan="\n".join(r["detail"] for r in o.db.execute(
+                "EXPLAIN QUERY PLAN SELECT id FROM signals WHERE task_id IS NULL").fetchall())
+            self.assertIn("USING INDEX signals_undispatched",plan,domain)
+        d,k,p,_=CASES["personal-finance"]
+        o=self.c.domains[d]
+        sid=fingerprint([d,"fixture","recover-test",k])
+        with o.tx():
+            o.db.execute("INSERT INTO signals VALUES (?,?,?,?,?,?,NULL,?)",
+                         (sid,"fixture","recover-test",fingerprint(p),k,encode(p),time.time()))
+        self.c.recover()
+        row=o.db.execute("SELECT task_id FROM signals WHERE id=?",(sid,)).fetchone()
+        self.assertIsNotNone(row["task_id"])
+        self.assertEqual(o.get(row["task_id"])["status"],"queued")
+        self.c.recover()
+        self.assertEqual(o.db.execute("SELECT task_id FROM signals WHERE id=?",(sid,)).fetchone()["task_id"],row["task_id"])
+        self.assertEqual(o.run_one(),row["task_id"])
+        self.assertEqual(o.get(row["task_id"])["status"],"review")
