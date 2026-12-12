@@ -1,0 +1,54 @@
+services:
+  personal-runtime:
+    build:
+      context: ..
+      dockerfile: orchestrator/Dockerfile
+      target: personal
+    image: agents365-personal:0.5
+    user: "10001:10001"
+    network_mode: "none"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      AGENTS365_DOMAIN: personal
+      AGENTS365_PUBLIC_KEYS: /run/secrets/personal_pubkeys.json
+      AGENTS365_DB_KEY_FILE: /run/secrets/personal_db.key
+      AGENTS365_LAUNCHER_SOCKET: /run/launcher/worker.sock
+    volumes:
+      - personal_data:/data/personal:rw
+      - ${PERSONAL_SECRETS_DIR:-./secrets/personal}:/run/secrets:ro
+      - ${LAUNCHER_SOCKET_DIR:-./run/launcher}:/run/launcher:rw
+
+  business-runtime:
+    build:
+      context: ..
+      dockerfile: orchestrator/Dockerfile
+      target: business
+    image: agents365-business:0.5
+    user: "10002:10002"
+    network_mode: "none"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      AGENTS365_DOMAIN: business
+      AGENTS365_PUBLIC_KEYS: /run/secrets/business_pubkeys.json
+      AGENTS365_DB_KEY_FILE: /run/secrets/business_db.key
+      AGENTS365_LAUNCHER_SOCKET: /run/launcher/worker.sock
+    volumes:
+      - business_data:/data/business:rw
+      - ${BUSINESS_SECRETS_DIR:-./secrets/business}:/run/secrets:ro
+      - ${LAUNCHER_SOCKET_DIR:-./run/launcher}:/run/launcher:rw
+
+volumes:
+  personal_data:
+  business_data:

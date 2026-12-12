@@ -25,12 +25,12 @@ EDITIONS={"personal":("life-management","personal-finance","learning-growth"),
 "business":("executive-operations","business-growth","business-operations"),
 "enterprise":tuple(SPECS)}
 
-def registry(edition,domain):
+def registry(edition,domain,worker_runtime="oci"):
     if edition not in EDITIONS or domain not in ("personal","business"): raise ValueError("Unknown edition/domain")
     reg=Registry()
     for name in EDITIONS[edition]:
         d,kind,ins,outs=SPECS[name]
         if d!=domain:continue
         timeout=240 if name=="executive-operations" else 10
-        reg.register(Contract(name,"1",(kind,),ins,outs,"1","independently_verified_domain_outcome",max_seconds=timeout+5),ProcessAdapter(name,timeout),partial(evaluate,name))
+        reg.register(Contract(name,"1",(kind,),ins,outs,"1","independently_verified_domain_outcome",max_seconds=timeout+5),ProcessAdapter(name,timeout,runtime=worker_runtime),partial(evaluate,name))
     return reg
