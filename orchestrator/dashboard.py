@@ -1,13 +1,21 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 import json
+import sys
 import tempfile
+from pathlib import Path
 from uuid import uuid4
 import streamlit as st
 from signal_bus import Client
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from streamlit_theme import apply_caption_contrast_styles
+
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
+apply_caption_contrast_styles()
 st.title("Agents_365")
 st.caption("Personal and business productivity · Independent evaluation · Draft-only")
 st.info("Public sandbox: fictional fixtures only. LangGraph and LangChain LCEL execute with deterministic transport, not live LLM inference. No account access or external actions.")

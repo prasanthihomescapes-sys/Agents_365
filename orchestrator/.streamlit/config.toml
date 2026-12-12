@@ -1,0 +1,4 @@
+[theme]
+base = "light"
+backgroundColor = "#ffffff"
+textColor = "#111111"

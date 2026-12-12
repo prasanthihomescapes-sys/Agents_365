@@ -1,6 +1,15 @@
+import sys
+from pathlib import Path
 import streamlit as st
 from agent import SAMPLE, build_graph
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from streamlit_theme import apply_caption_contrast_styles
+
 st.set_page_config(page_title='Meeting-to-Action',page_icon='📋')
+apply_caption_contrast_styles()
 st.title('Meeting-to-Action')
 st.caption('Local-first · Evidence-grounded · Draft only')
 demo=st.checkbox('Use built-in demo (no LLM needed)',value=True)
