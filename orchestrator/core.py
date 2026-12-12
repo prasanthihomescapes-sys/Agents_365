@@ -3,8 +3,10 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,15 +83,15 @@ class Orchestrator:
             raise ValueError("Client ID must be alphanumeric with optional - or _")
         self.client, self.registry, self.planner = client, registry, planner
         path = Path(db)
+        self.db_path = path
+        self._main_thread_id = threading.get_ident()
+        self._local = threading.local()
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
-        self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
+        self._main_db = self._connect(init_wal=True)
         os.chmod(path, 0o600)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS identity (slot INTEGER PRIMARY KEY CHECK(slot=1), client TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS tasks (
@@ -142,6 +144,23 @@ class Orchestrator:
             self.db.execute("INSERT OR IGNORE INTO identity VALUES (1,?)", (client,))
             if self.db.execute("SELECT client FROM identity WHERE slot=1").fetchone()[0] != client:
                 raise ValueError("Database belongs to a different client")
+
+    def _connect(self, init_wal=False):
+        conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
+        if init_wal:
+            conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @property
+    def db(self):
+        return getattr(self._local, "db", self._main_db)
+
+    @db.setter
+    def db(self, conn):
+        self._main_db = conn
 
     @contextmanager
     def tx(self):
@@ -319,6 +338,38 @@ class Orchestrator:
             if rule_id and status in ("failed","queued","blocked"):
                 self._revoke(rule_id,"execution_failure")
         return task["id"]
+
+    def _drain_current_thread(self):
+        processed = []
+        while True:
+            task_id = self.run_one()
+            if task_id is None:
+                break
+            processed.append(task_id)
+        return processed
+
+    def _drain_with_new_connection(self):
+        conn = self._connect()
+        self._local.db = conn
+        try:
+            return self._drain_current_thread()
+        finally:
+            del self._local.db
+            conn.close()
+
+    def run_concurrent(self, max_workers=2):
+        if max_workers < 1:
+            raise ValueError("max_workers must be >= 1")
+        if max_workers == 1:
+            if threading.get_ident() == self._main_thread_id:
+                return self._drain_current_thread()
+            return self._drain_with_new_connection()
+        processed = []
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(self._drain_with_new_connection) for _ in range(max_workers)]
+            for future in as_completed(futures):
+                processed.extend(future.result())
+        return processed
 
     def output_current(self,task):
         row=self.db.execute("SELECT plan FROM attempt_plans WHERE task_id=? AND attempt=?",(task["id"],task["attempts"])).fetchone()

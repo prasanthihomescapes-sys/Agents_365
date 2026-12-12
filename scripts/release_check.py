@@ -1,19 +1,49 @@
 """Clean, fail-closed release validation; run from any directory."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import argparse
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
+import traceback
 from datetime import datetime, timezone
 
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
+_stage_log=threading.local()
+
+def _log(message):
+    buf=getattr(_stage_log,"buf",None)
+    if buf is not None:
+        buf.write(message+"\n")
+    else:
+        print(message,flush=True)
+
 def run(args,cwd=ROOT,env=None,capture=False):
-    print("+", " ".join(map(str,args)),flush=True)
-    return subprocess.run(args,cwd=cwd,env=env,check=True,text=True,
-                          stdout=subprocess.PIPE if capture else None).stdout
+    _log("+ "+" ".join(map(str,args)))
+    buf=getattr(_stage_log,"buf",None)
+    if buf is None:
+        return subprocess.run(args,cwd=cwd,env=env,check=True,text=True,
+                              stdout=subprocess.PIPE if capture else None).stdout
+    if capture:
+        res=subprocess.run(args,cwd=cwd,env=env,text=True,
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        if res.returncode!=0:
+            if res.stdout: buf.write(res.stdout)
+            if res.stderr: buf.write(res.stderr)
+            raise subprocess.CalledProcessError(res.returncode,args,res.stdout,res.stderr)
+        return res.stdout
+    res=subprocess.run(args,cwd=cwd,env=env,text=True,
+                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    if res.stdout: buf.write(res.stdout)
+    if res.returncode!=0:
+        raise subprocess.CalledProcessError(res.returncode,args,res.stdout)
+    return None
 
 def require(condition,message):
     if not condition: raise RuntimeError(message)
@@ -77,23 +107,64 @@ def dashboard():
     values={m.label:m.value for m in a.metric}
     require(str(values.get("Evaluated drafts"))=="6",f"Dashboard expected six drafts: {values}")
     require(str(values.get("Other outcomes"))=="0","Unexpected dashboard failure")
-    print("Public dashboard smoke passed",flush=True)
+    _log("Public dashboard smoke passed")
 
-def main():
+def _run_stage_buffered(fn):
+    buf=io.StringIO()
+    _stage_log.buf=buf
+    error=None
+    try:
+        fn()
+    except BaseException as exc:
+        error=exc
+        buf.write(traceback.format_exc())
+    finally:
+        del _stage_log.buf
+    return error,buf.getvalue()
+
+def parse_args(argv=None):
+    parser=argparse.ArgumentParser(description="Clean, fail-closed release validation.")
+    parser.add_argument("--max-workers",type=int,default=5,
+                        help="Maximum concurrent validation stages (1 for sequential).")
+    args=parser.parse_args(argv)
+    if args.max_workers<1:
+        parser.error("--max-workers must be >= 1")
+    return args
+
+def main(argv=None):
+    args=parse_args(argv)
     stages=[("preflight",preflight),("meeting_tests",lambda:tests("meeting-to-action")),
             ("orchestrator_tests",lambda:tests("orchestrator")),("cli_smoke",smoke),("dashboard_smoke",dashboard)]
     evidence={"commit":run(["git","rev-parse","HEAD"],capture=True).strip(),
               "started_utc":datetime.now(timezone.utc).isoformat(),"stages":{}}
     dest=os.environ.get("RELEASE_EVIDENCE")
+    failed=False
     try:
-        for name,fn in stages:
-            try:fn()
-            except BaseException:
-                evidence["stages"][name]="failed"
-                raise
-            else:evidence["stages"][name]="passed"
+        if args.max_workers==1:
+            for name,fn in stages:
+                try:fn()
+                except BaseException:
+                    evidence["stages"][name]="failed"
+                    failed=True
+                    raise
+                else:evidence["stages"][name]="passed"
+        else:
+            with ThreadPoolExecutor(max_workers=min(args.max_workers,len(stages))) as pool:
+                futures={name:pool.submit(_run_stage_buffered,fn) for name,fn in stages}
+                outcomes={name:futures[name].result() for name,_ in stages}
+            for name,_ in stages:
+                error,output=outcomes[name]
+                status="failed" if error is not None else "passed"
+                evidence["stages"][name]=status
+                print(f"=== stage: {name} ({status}) ===",flush=True)
+                if output:
+                    print(output,end="" if output.endswith("\n") else "\n",flush=True)
+                if error is not None:
+                    failed=True
     finally:
         evidence["finished_utc"]=datetime.now(timezone.utc).isoformat()
         if dest:Path(dest).write_text(json.dumps(evidence,indent=2)+"\n")
-        print(json.dumps(evidence,indent=2))
+        print(json.dumps(evidence,indent=2),flush=True)
+    if failed:
+        sys.exit(1)
 if __name__=="__main__":main()
