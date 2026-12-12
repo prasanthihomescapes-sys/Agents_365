@@ -98,3 +98,18 @@ Personal, Executive, Business and Enterprise editions are static registry allowl
 Public dashboard: streamlit run streamlit_app.py from repository root. It executes fictional fixtures via adapters in temporary DBs, exposes edition selection and simulated kill switches, and accepts no private data. Real notifications, read-only connectors, actual travel planning, live financial sources, market research, durable private dashboard, automated cross-domain scheduling and signed independent eval release gates are pending. Executive internal stages are not yet separately observed by the policy gate; the whole adapter invocation is recorded. Independent rubric code and golden fixtures exist; independent deployment and complete prose verification remain pending.
 
 Tests: python -m unittest discover -s tests -v from orchestrator/. See tests/test_domains.py for six golden transactions, scope denial, distinct occurrences, adapter disable and stale-generation acceptance prevention. CI results must be verified separately.
+
+### Repository dogfooding (`dogfood`)
+
+Run all six managed agents read-only against real `Agents_365` git history and engineering docs (`docs/engineering/CHECKPOINTS.md`, `DECISIONS.md`, `LEARNING_KB.md`) into a temporary or ignored state directory:
+```sh
+python client_cli.py --root ./private/dogfood --client local-dogfood --edition enterprise dogfood --repo .. --out ./private/dogfood/evidence.json --strict
+```
+- Deterministic CI mode (default) preserves the `demo=True` fixture guardrail in `meeting-to-action/agent.py` while exercising all six agents through process adapters into separate `personal/state.db` and `business/state.db` files.
+- All tasks stop in `review` status (never calling `review --accept`), and commit-SHA occurrence keys deduplicate reruns on the same commit.
+- Checkpoint drift between `HEAD` and the latest entry in `docs/engineering/CHECKPOINTS.md` is reported as a draft checkpoint record for manual owner inspection.
+- For owner-local live Ollama verification of `executive-operations` (`demo=False`) against the extracted repository transcript, start local Ollama on `127.0.0.1:11434`, pull `qwen2.5:3b`, and run:
+```sh
+python client_cli.py --root ./private/dogfood-live --client local-dogfood --edition enterprise dogfood --repo .. --live-ollama --out ./private/dogfood-live/evidence.json
+```
+Inspect the returned draft minutes, commitments, and `semantic_review_required: true` rubric flag before recording any manual checkpoint in `docs/engineering/CHECKPOINTS.md`.

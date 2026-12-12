@@ -112,6 +112,7 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `streamlit_app.py` | Public dashboard entry |
 | `.github/workflows/orchestrator.yml` | Always-run comprehensive release gate |
 | `.github/workflows/meeting-to-action.yml` | Always-run meeting regression |
+| `.github/workflows/dogfood.yml` | Read-only six-agent CI dogfooding and checkpoint drift check |
 | `scripts/release_check.py` | Preflight, both suites, CLI/dashboard smoke, evidence |
 | `meeting-to-action/README.md` | Legacy local setup |
 | `meeting-to-action/agent.py` | LangGraph graph and validation |
@@ -133,6 +134,7 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `orchestrator/domain_contracts.py` | Schemas, domain/edition registry |
 | `orchestrator/adapters.py` | Shared schemas and legacy registry |
 | `orchestrator/signal_bus.py` | Persistent ingress, occurrence identity and recovery |
+| `orchestrator/repo_signals.py` | Read-only repository signal extractor, checkpoint drift detector, and dogfood runner |
 | `orchestrator/client_cli.py` | Managed owner-local CLI |
 | `orchestrator/cli.py` | Legacy CLI |
 | `orchestrator/workflow.py` | Legacy owner-driven staged workflow |
@@ -147,6 +149,7 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `orchestrator/tests/test_governance.py` | Pre-hoc plan and grade tests |
 | `orchestrator/tests/test_cohesion.py` | Legacy workflow isolation tests |
 | `orchestrator/tests/test_domains.py` | Six-agent golden, scope and kill-switch tests |
+| `orchestrator/tests/test_dogfood.py` | Repo signal extraction, drift detection, malformed artifact, and dogfooding tests |
 | `docs/HLD.md` | High-level design |
 | `docs/PRODUCT.md` | Product scope |
 | `docs/RUNBOOK.md` | Operations and rollback |
