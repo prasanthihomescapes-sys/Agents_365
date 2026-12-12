@@ -12,7 +12,9 @@ from typing import Callable
 from jsonschema import validate
 
 from evals.gates import ExecutionGate, grade
-from gateway import ProcessAdapter, AdapterStopped
+from gateway import ProcessAdapter, AdapterStopped, AdapterDependencyUnavailable, ALLOWED_WORKER_ERROR_CODES
+
+ALLOWED_TELEMETRY_ERROR_CODES = ALLOWED_WORKER_ERROR_CODES | {"worker_failed"}
 
 POLICY_VERSION = "4"
 LEASE_SECONDS = 300
@@ -293,11 +295,14 @@ class Orchestrator:
             if not evaluation["passed"]: output=None
         except Exception as exc:
             # Do not expose raw exception strings or payloads to telemetry.
-            error=type(exc).__name__
+            code=getattr(exc,"error_code",None)
+            error=code if isinstance(code,str) and code in ALLOWED_TELEMETRY_ERROR_CODES else type(exc).__name__
             output=None
             evaluation={"passed":False,"score":0,"error":error} if plan else None
             if isinstance(exc,AdapterStopped):
                 status="blocked"
+            elif isinstance(exc,AdapterDependencyUnavailable) and not getattr(exc,"retryable",False):
+                status="failed"
             elif task["attempts"] < max_attempts:
                 status="queued"
         elapsed=int((time.monotonic()-started)*1000)

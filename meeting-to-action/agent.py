@@ -1,4 +1,5 @@
 """Local-only meeting workflow. Transcript content is untrusted data."""
+import json
 from typing import TypedDict
 from chain import extract_items
 from langchain_core.exceptions import OutputParserException
@@ -18,11 +19,33 @@ SAMPLE_ITEMS = [
 FIELDS = ['kind','text','owner','deadline','evidence']
 SCHEMA = {'type':'object','properties':{'items':{'type':'array','items':{'type':'object','properties':{f:({'type':'string','enum':['action','decision','question']} if f=='kind' else {'type':'string'}) for f in FIELDS},'required':FIELDS,'additionalProperties':False}}},'required':['items'],'additionalProperties':False}
 
+_SAFE_PARSE_ERRORS = {
+    "Non-finite value": "JSON syntax error: non-finite numeric value is not allowed",
+    "Invalid JSON response": "JSON syntax error: response is not a valid bounded JSON string",
+    "Expected top-level JSON object": "Schema error: expected a top-level JSON object with an 'items' array",
+    "Missing required 'items' key": "Schema error: missing required 'items' key",
+    "Unexpected top-level keys; expected only 'items'": "Schema error: unexpected top-level keys; only 'items' is allowed",
+    "Expected 'items' to be a JSON array": "Schema error: expected 'items' to be a JSON array",
+    "Expected items object": "Schema error: expected a JSON object with an 'items' array",
+}
+
+def _sanitize_parse_error(exc):
+    if isinstance(exc, json.JSONDecodeError):
+        return f"JSON syntax error: {exc.msg} (line {exc.lineno}, column {exc.colno})"
+    if isinstance(exc, OutputParserException):
+        return "Output parser error: model output could not be parsed as valid JSON"
+    if isinstance(exc, ValueError):
+        msg = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+        if msg in _SAFE_PARSE_ERRORS:
+            return _SAFE_PARSE_ERRORS[msg]
+    return f"Parse error: invalid model response ({type(exc).__name__})"
+
 class State(TypedDict, total=False):
     transcript: str
     model: str
     demo: bool
     items: list
+    parse_error: str
     accepted: list
     issues: list
     attempts: int
@@ -41,13 +64,15 @@ def extract(state: State):
     try:
         items=extract_items(transcript,state.get('issues',[]),SCHEMA,state.get('model','qwen2.5:3b'),
                             fixture=SAMPLE_ITEMS if demo else None)
-        return {'items':items,'attempts':attempts}
-    except (ValueError,KeyError,TypeError,OutputParserException):
-        return {'items':[None], 'attempts':attempts}
+        return {'items':items,'attempts':attempts,'parse_error':''}
+    except (ValueError,KeyError,TypeError,OutputParserException) as exc:
+        return {'items':[], 'attempts':attempts, 'parse_error':_sanitize_parse_error(exc)}
 
 
 def verify(state: State):
     accepted, issues, seen = [], [], set()
+    if state.get('parse_error'):
+        issues.append(state['parse_error'])
     transcript=state['transcript'].strip()
     for i,item in enumerate(state.get('items',[])):
         if not isinstance(item,dict) or any(not isinstance(item.get(f),str) for f in FIELDS):
