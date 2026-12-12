@@ -22,7 +22,7 @@ class Client:
             self.domains[domain]=o
 
     def close(self):
-        for o in self.domains.values():o.db.close()
+        for o in self.domains.values():o.close()
 
     def publish(self,domain,source,occurrence,kind,payload):
         if domain not in self.domains or not source or not occurrence:

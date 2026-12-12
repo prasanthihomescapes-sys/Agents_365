@@ -213,6 +213,15 @@ class Orchestrator:
             if not enabled:
                 for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'",(agent,)).fetchall():
                     self._revoke(row["id"],"adapter_disabled")
+        handler=self.registry.entries[agent][1]
+        if isinstance(handler,ProcessAdapter):
+            handler.close()
+
+    def close(self):
+        for _,handler,_ in self.registry.entries.values():
+            if isinstance(handler,ProcessAdapter):
+                handler.close()
+        self.db.close()
 
     def adapter_status(self):
         return [{"agent":a,"enabled":self.adapter_generation(a)[0],"generation":self.adapter_generation(a)[1]} for a in sorted(self.registry.entries)]
@@ -278,7 +287,7 @@ class Orchestrator:
                 return self.adapter_generation(agent)==(True,generation) and self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",(task["id"],task["lease"],time.time())).fetchone() is not None
             def invoke(payload):
                 if not permitted(): raise AdapterStopped("disabled or stale lease")
-                if isinstance(handler,ProcessAdapter): return handler.invoke(payload,permitted)
+                if isinstance(handler,ProcessAdapter): return handler.invoke(payload,permitted,generation=generation)
                 return handler(payload)  # trusted in-process test fixtures only
             gate=ExecutionGate(plan,record,{"execute":invoke})
             output=gate.execute("execute",payload)
