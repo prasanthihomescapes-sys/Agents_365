@@ -9,11 +9,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
-from jsonschema import validate
+from jsonschema import FormatChecker, validate
 
 from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
 
+FORMAT_CHECKER = FormatChecker()
 POLICY_VERSION = "4"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
@@ -69,7 +70,7 @@ class Registry:
         for identity, (c, _, _) in sorted(self.entries.items()):
             if kind in c.kinds:
                 try:
-                    validate(payload, c.input_schema)
+                    validate(payload, c.input_schema, format_checker=FORMAT_CHECKER)
                     candidates.append(identity)
                 except Exception:
                     continue
@@ -254,7 +255,7 @@ class Orchestrator:
             max_attempts=contract.max_attempts
             # All managed invocations pass through this boundary.
             payload=json.loads(task["payload"])
-            validate(payload,contract.input_schema)
+            validate(payload,contract.input_schema,format_checker=FORMAT_CHECKER)
             identity=f"{self.client}/{agent}"
             enabled,generation=self.adapter_generation(agent)
             if not enabled: raise AdapterStopped("disabled")

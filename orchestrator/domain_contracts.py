@@ -3,12 +3,12 @@ from functools import partial
 from core import Registry,Contract
 from gateway import ProcessAdapter
 from evals.domains import evaluate
-from adapters import obj,arr,S,ITEM,RECORD,FLAGS,DRAFTS,RECORDS,OUTPUT
+from adapters import obj,arr,S,DATE,ITEM,RECORD,FLAGS,DRAFTS,RECORDS,OUTPUT
 
 I={"type":"integer","minimum":0,"maximum":10**12}
 N={"type":"integer","minimum":-10**15,"maximum":10**15}
 B={"type":"boolean"}
-D={"type":"string","pattern":r"^\d{4}-\d{2}-\d{2}$"}
+D=DATE
 CUR={"type":"string","pattern":"^[A-Z]{3}$"}
 ID={"type":"string","minLength":1,"maxLength":128}
 BRIEF=obj({"commitments":I,"risk_flags":I,"drafts":I,"commitment_ids":arr(S),"unavailable":arr(S),"status":{"const":"draft"}})
