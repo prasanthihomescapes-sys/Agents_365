@@ -1,4 +1,4 @@
-"""Read-only repository artifact parser and six-domain signal builder."""
+"""Read-only repository artifact parser, 15-role Studio intake builder, and six-domain signal builder."""
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from engineering_roles import CATALOG as STUDIO_CATALOG, DATA_TYPE as STUDIO_DATA_TYPE, ROLES as STUDIO_ROLES
 
 DEFAULT_MODEL = "qwen2.5:3b"
 MAX_TRANSCRIPT_CHARS = 24000
@@ -379,5 +381,73 @@ def build_domain_signals(repo_path, ref="HEAD", as_of=None, model=DEFAULT_MODEL,
         "checkpoint_count": len(checkpoints),
         "kb_count": len(kbs),
         "pr_count": len(prs),
+        "studio_role_count": len(STUDIO_ROLES),
+        "studio_roles": list(STUDIO_ROLES),
     }
     return signals, metadata
+
+
+def build_studio_request(repo_path, ref="HEAD", pr_summaries=None):
+    """Build a schema-valid Engineering Studio (`studio-v2`) intake request from real repo state."""
+    repo = Path(repo_path).resolve()
+    commit_sha = git_read(repo, "rev-parse", ref).strip()
+    short_sha = commit_sha[:7]
+    commits = recent_commits(repo, ref=commit_sha, limit=5)
+    decisions = parse_decisions(_read_repo_file(repo, commit_sha, "docs/engineering/DECISIONS.md"))
+    checkpoints = parse_checkpoints(_read_repo_file(repo, commit_sha, "docs/engineering/CHECKPOINTS.md"))
+    kbs = parse_learning_kb(_read_repo_file(repo, commit_sha, "docs/engineering/LEARNING_KB.md"))
+    prs = list(pr_summaries or [])
+
+    subject = (commits[0]["subject"] if commits else "Repository verification").strip()
+    name = f"Dogfood {short_sha}: {subject}"[:100].strip()
+    goal = (
+        f"Verify candidate commit {commit_sha} on {ref} across all {len(STUDIO_ROLES)} "
+        f"Engineering Studio roles ({', '.join(STUDIO_ROLES)}) in draft-only mode."
+    )[:2000]
+
+    raw_criteria = [
+        f"Verify commit {short_sha} ({subject[:160]}) without mutating the repository working tree",
+        f"Produce traceable draft artifacts for all {len(STUDIO_ROLES)} Engineering Studio roles",
+    ]
+    if decisions:
+        latest_adr = decisions[-1]
+        raw_criteria.append(
+            f"Align with {latest_adr['id']} ({latest_adr['decision'][:150]})"
+        )
+    if checkpoints:
+        latest_cp = checkpoints[-1]
+        raw_criteria.append(
+            f"Draft checkpoint follow-up after {latest_cp['id']} with exact commit SHA {short_sha}"
+        )
+    if kbs:
+        raw_criteria.append(
+            f"Cross-check learning record {kbs[0]['id']} ({kbs[0]['title'][:150]})"
+        )
+    for pr in prs[:2]:
+        raw_criteria.append(
+            f"Review open PR #{pr['number']} ({str(pr.get('title', ''))[:150]})"
+        )
+
+    criteria = []
+    seen = set()
+    for item in raw_criteria:
+        cleaned = item.strip()[:240]
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            criteria.append(cleaned)
+        if len(criteria) >= 8:
+            break
+
+    constraints = (
+        "Draft-only local verification; keep all state outside the repository; "
+        "do not auto-approve, commit, push, or release."
+    )[:600]
+
+    return {
+        "name": name,
+        "work_type": "Maintenance",
+        "goal": goal,
+        "criteria": criteria,
+        "constraints": constraints,
+        "data_class": STUDIO_DATA_TYPE[0],
+    }

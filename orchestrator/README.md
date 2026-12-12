@@ -100,9 +100,9 @@ Public dashboard: streamlit run streamlit_app.py from repository root. It execut
 Tests: python -m unittest discover -s tests -v from orchestrator/. See tests/test_domains.py for six golden transactions, scope denial, distinct occurrences, adapter disable and stale-generation acceptance prevention, and tests/test_dogfood.py for repository signal extraction, live loopback Ollama verification, offline failure isolation, and polling deduplication. CI results must be verified separately.
 
 ### Self-hosted Ollama dogfooding runner
-To continuously verify all six domain agents against real repository artifacts (commits, ADRs, checkpoints, learning KB entries, and optional read-only GitHub PR summaries) with live loopback Ollama (`demo=False` for `executive-operations`):
+To continuously verify all **15 Engineering Studio roles (`studio-v2`)** (`requirements`, `delivery`, `architecture`, `ux`, `data`, `infrastructure`, `network`, `security`, `build_systems`, `build`, `code_review`, `qa`, `docs`, `operations`, `release`) and all six domain agents against real repository artifacts (commits, ADRs, checkpoints, learning KB entries, and optional read-only GitHub PR summaries) with live loopback Ollama (`demo=False` for `executive-operations`):
 ```sh
 ollama pull qwen2.5:3b
 python orchestrator/dogfood_runner.py --state-root /var/tmp/agents365-dogfood --model qwen2.5:3b --once
 ```
-Omit `--once` to poll continuously (`--poll-seconds 60`, `--ref origin/main`). State databases (`db/personal/state.db`, `db/business/state.db`) and static owner review bundles (`reports/<timestamp>_<sha>/review_report.html`, `review_report.md`, `CHECKPOINTS_DRAFT.md`) are stored strictly outside the repository working tree. All tasks remain in `review` state until the owner runs `client_cli.py review` with `--accept` or `--no-accept`.
+Omit `--once` to poll continuously (`--poll-seconds 60`, `--ref origin/main`). State databases (`db/studio/state.db`, `db/personal/state.db`, `db/business/state.db`) and static owner review bundles (`reports/<timestamp>_<sha>/review_report.html`, `review_report.md`, `CHECKPOINTS_DRAFT.md`) are stored strictly outside the repository working tree. All tasks remain in `review` state until the owner explicitly reviews them (`client_cli.py review` with `--accept` or `--no-accept` for domain agents).

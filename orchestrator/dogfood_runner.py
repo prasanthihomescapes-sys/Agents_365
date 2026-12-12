@@ -3,8 +3,8 @@
 Draft-only authority:
 - Never auto-approves tasks (all passing tasks remain in `review` state).
 - Never commits, pushes, or writes files inside the repository working tree.
-- Persists separate `personal/state.db` and `business/state.db` outside the repo.
-- Executes `executive-operations` with `demo=False` via fixed loopback Ollama.
+- Persists separate `studio/state.db`, `personal/state.db`, and `business/state.db` outside the repo.
+- Executes all 15 Engineering Studio roles (`studio-v2`) and all 6 domain agents (`executive-operations` with `demo=False` via fixed loopback Ollama).
 """
 import argparse
 from datetime import datetime, timezone
@@ -22,9 +22,17 @@ _ORCH_DIR = Path(__file__).resolve().parent
 if str(_ORCH_DIR) not in sys.path:
     sys.path.insert(0, str(_ORCH_DIR))
 
+from core import Orchestrator, fingerprint  # noqa: E402
+from engineering_roles import (  # noqa: E402
+    CATALOG as STUDIO_CATALOG,
+    ROLES as STUDIO_ROLES,
+    VERSION as STUDIO_VERSION,
+    studio_registry,
+)
 from repo_signals import (  # noqa: E402
     DEFAULT_MODEL,
     build_domain_signals,
+    build_studio_request,
     fetch_open_pull_requests,
     git_read,
 )
@@ -125,6 +133,63 @@ def _drain_tasks(orchestrator, task_ids, max_steps=32):
         steps += 1
 
 
+def _run_studio_roles(db_root, client_id, request, occurrence, version=STUDIO_VERSION):
+    """Execute all 15 Engineering Studio roles (`studio-v2`) sequentially in studio/state.db.
+
+    Leaves every role task in `review` state (draft-only; never auto-approved).
+    """
+    job = fingerprint([version, request, False])
+    control = Orchestrator(Path(db_root) / "studio" / "state.db", client_id, studio_registry(version))
+    try:
+        previous = []
+        studio_summary = {}
+        for role in STUDIO_ROLES:
+            kind = f"studio.{role}"
+            payload = {
+                "job": job,
+                "request": request,
+                "sample": False,
+                "fixture_digest": None,
+                "previous": previous.copy(),
+            }
+            idem = f"repo-dogfood:{occurrence}:{kind}"
+            task_id = control.submit(kind, payload, idem)
+            _drain_tasks(control, [task_id])
+            row = control.get(task_id)
+            evaluation = json.loads(row["evaluation"]) if row["evaluation"] else None
+            output = json.loads(row["output"]) if row["output"] else None
+            receipt_sha256 = fingerprint(
+                {
+                    "task": task_id,
+                    "role": role,
+                    "contract": row["agent"] or f"{kind}@1",
+                    "rule_version": version,
+                    "input_digest": fingerprint(payload),
+                    "output_digest": fingerprint(output) if output is not None else None,
+                    "prior_receipts": payload["previous"],
+                }
+            )
+            previous.append(receipt_sha256)
+            studio_summary[role] = {
+                "role": role,
+                "title": STUDIO_CATALOG[role],
+                "domain": "studio",
+                "contract": row["agent"] or f"{kind}@1",
+                "task_id": task_id,
+                "status": row["status"],
+                "role_status": (output or {}).get("status"),
+                "attempts": row["attempts"],
+                "elapsed_ms": row["elapsed_ms"],
+                "error": row["error"],
+                "evaluation": evaluation,
+                "output": output,
+                "receipt_sha256": receipt_sha256,
+            }
+        return job, studio_summary
+    finally:
+        control.db.close()
+
+
 def run_dogfood_once(
     repo_path,
     state_root,
@@ -136,7 +201,7 @@ def run_dogfood_once(
     pr_summaries=None,
     report_dir=None,
 ):
-    """Execute one six-agent dogfooding run and write a local review bundle.
+    """Execute all 15 Engineering Studio roles (`studio-v2`) and all 6 domain agents.
 
     Leaves all passing tasks in `review` state for explicit owner CLI approval.
     """
@@ -152,9 +217,22 @@ def run_dogfood_once(
         model=model,
         pr_summaries=pr_summaries,
     )
+    studio_request = build_studio_request(
+        repo_path=repo,
+        ref=ref,
+        pr_summaries=pr_summaries,
+    )
     occurrence = f"{metadata['commit_sha'][:12]}{occurrence_suffix}"
 
     os.umask(0o077)
+    studio_job_id, studio_summary = _run_studio_roles(
+        db_root=db_root,
+        client_id=client_id,
+        request=studio_request,
+        occurrence=occurrence,
+        version=STUDIO_VERSION,
+    )
+
     client = Client(db_root, client_id, "enterprise")
     try:
         client.recover()
@@ -222,6 +300,17 @@ def run_dogfood_once(
             if (a["evaluation"] or {}).get("passed") is True
         ),
     }
+    studio_counts = {
+        "version": STUDIO_VERSION,
+        "total": len(STUDIO_ROLES),
+        "review": sum(1 for r in studio_summary.values() if r["status"] == "review"),
+        "blocked": sum(1 for r in studio_summary.values() if r["status"] == "blocked"),
+        "failed": sum(1 for r in studio_summary.values() if r["status"] == "failed"),
+        "rubric_passed": sum(
+            1 for r in studio_summary.values()
+            if (r["evaluation"] or {}).get("passed") is True
+        ),
+    }
 
     summary = {
         "client": client_id,
@@ -230,6 +319,10 @@ def run_dogfood_once(
         "finished_utc": finished_utc,
         "occurrence": occurrence,
         "metadata": metadata,
+        "studio_job_id": studio_job_id,
+        "studio_request": studio_request,
+        "studio_counts": studio_counts,
+        "studio_roles": studio_summary,
         "counts": counts,
         "agents": agents_summary,
     }
@@ -354,6 +447,7 @@ def main(argv=None):
                         {
                             "commit": r["metadata"]["commit_sha"],
                             "model": r["metadata"]["model"],
+                            "studio_counts": r["studio_counts"],
                             "counts": r["counts"],
                             "bundle_paths": r["bundle_paths"],
                         }

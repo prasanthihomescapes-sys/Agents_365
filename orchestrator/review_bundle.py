@@ -12,22 +12,53 @@ def build_checkpoint_draft(summary):
     """Generate a timestamped Markdown draft entry for docs/engineering/CHECKPOINTS.md."""
     meta = summary["metadata"]
     counts = summary["counts"]
+    studio_counts = summary.get("studio_counts") or {}
+    studio_roles = summary.get("studio_roles") or {}
     exec_res = summary["agents"].get("executive-operations", {})
     exec_rubric = _rubric_result(exec_res.get("evaluation"))
     sem_req = bool(exec_rubric.get("semantic_review_required", False))
+    studio_ver = studio_counts.get("version", "studio-v2")
     lines = [
         f"## CP-DRAFT — {summary['finished_utc']} (local Ollama dogfooding draft)",
         (
             f"Candidate `{meta['commit_sha']}` (ref `{meta['ref']}`). "
             f"Ollama model `{meta['model']}` (`demo=False` loopback `127.0.0.1:11434`). "
-            f"Six-agent rubric passes: **{counts['rubric_passed']}/{counts['total']}** "
+            f"Engineering Studio (`{studio_ver}`) role rubric passes: "
+            f"**{studio_counts.get('rubric_passed', 0)}/{studio_counts.get('total', len(studio_roles))}** "
+            f"(review: {studio_counts.get('review', 0)}, blocked: {studio_counts.get('blocked', 0)}, "
+            f"failed: {studio_counts.get('failed', 0)}). "
+            f"Domain agent rubric passes: **{counts['rubric_passed']}/{counts['total']}** "
             f"(review: {counts['review']}, blocked: {counts['blocked']}, failed: {counts['failed']}). "
             f"`semantic_review_required={str(sem_req).lower()}`."
         ),
         "",
-        "| Agent | Domain | Status | Latency (ms) | Rubric Passed | Score | Notes |",
-        "|---|---|---|---:|---|---:|---|",
     ]
+    if studio_roles:
+        lines.extend(
+            [
+                f"### Engineering Studio Roles ({len(studio_roles)} roles — `{studio_ver}`)",
+                "",
+                "| # | Studio Role | Title | Task Status | Artifact Status | Latency (ms) | Rubric Passed |",
+                "|---:|---|---|---|---|---:|---|",
+            ]
+        )
+        for idx, (role, info) in enumerate(studio_roles.items(), start=1):
+            ev = info.get("evaluation") or {}
+            lines.append(
+                f"| {idx} | `{role}` | {info.get('title', role)} | `{info['status']}` | "
+                f"`{info.get('role_status') or '-'}` | "
+                f"{info.get('elapsed_ms') if info.get('elapsed_ms') is not None else '-'} | "
+                f"{ev.get('passed') if ev.get('passed') is not None else '-'} |"
+            )
+        lines.append("")
+    lines.extend(
+        [
+            "### Domain Agents",
+            "",
+            "| Agent | Domain | Status | Latency (ms) | Rubric Passed | Score | Notes |",
+            "|---|---|---|---:|---|---:|---|",
+        ]
+    )
     for name, info in summary["agents"].items():
         ev = info.get("evaluation") or {}
         rubric = _rubric_result(ev)
@@ -55,6 +86,9 @@ def build_checkpoint_draft(summary):
 def build_markdown_report(summary, checkpoint_draft):
     meta = summary["metadata"]
     counts = summary["counts"]
+    studio_counts = summary.get("studio_counts") or {}
+    studio_roles = summary.get("studio_roles") or {}
+    studio_ver = studio_counts.get("version", "studio-v2")
     lines = [
         f"# Agents_365 Dogfooding Review Bundle — `{meta['short_sha']}`",
         "",
@@ -62,13 +96,37 @@ def build_markdown_report(summary, checkpoint_draft):
         f"- **Commit SHA**: `{meta['commit_sha']}` (`{meta['ref']}`)",
         f"- **Commit Subject**: {meta['commit_subject']}",
         f"- **Ollama Model**: `{meta['model']}` (`demo=False`)",
-        f"- **Rubric Pass Count**: `{counts['rubric_passed']}/{counts['total']}`",
-        f"- **Task States**: review={counts['review']}, blocked={counts['blocked']}, failed={counts['failed']}",
-        f"- **State DB Root**: `{summary['db_root']}` (separate `personal/state.db` and `business/state.db`)",
-        "",
-        "## Agent Results & Draft Outputs",
+        f"- **Engineering Studio Roles (`{studio_ver}`)**: `{studio_counts.get('rubric_passed', 0)}/{studio_counts.get('total', len(studio_roles))}` rubric passed (review={studio_counts.get('review', 0)}, blocked={studio_counts.get('blocked', 0)}, failed={studio_counts.get('failed', 0)})",
+        f"- **Domain Agents Rubric Pass Count**: `{counts['rubric_passed']}/{counts['total']}` (review={counts['review']}, blocked={counts['blocked']}, failed={counts['failed']})",
+        f"- **State DB Root**: `{summary['db_root']}` (separate `studio/state.db`, `personal/state.db`, and `business/state.db`)",
         "",
     ]
+    if studio_roles:
+        lines.extend(
+            [
+                f"## Engineering Studio Roles ({len(studio_roles)} roles — `{studio_ver}`)",
+                "",
+            ]
+        )
+        for idx, (role, info) in enumerate(studio_roles.items(), start=1):
+            ev = info.get("evaluation") or {}
+            out = info.get("output") or {}
+            lines.append(f"### {idx}. `{role}` — {info.get('title', role)}")
+            lines.append(
+                f"- **Contract**: `{info.get('contract', f'studio.{role}@1')}` | "
+                f"**Task ID**: `{info['task_id']}` | **Task Status**: `{info['status']}` | "
+                f"**Artifact Status**: `{info.get('role_status')}` | "
+                f"**Rubric Passed**: `{ev.get('passed')}` | **Latency**: `{info.get('elapsed_ms')} ms`"
+            )
+            if out.get("summary"):
+                lines.append(f"- **Summary**: {out['summary']}")
+            if out.get("blockers"):
+                lines.append("- **Blockers**: " + "; ".join(out["blockers"]))
+            if info.get("receipt_sha256"):
+                lines.append(f"- **Receipt SHA-256**: `{info['receipt_sha256']}`")
+            lines.append("")
+
+    lines.extend(["## Domain Agent Results & Draft Outputs", ""])
     for name, info in summary["agents"].items():
         ev = info.get("evaluation") or {}
         rubric = _rubric_result(ev)
@@ -107,6 +165,9 @@ def build_markdown_report(summary, checkpoint_draft):
 def build_html_report(summary, checkpoint_draft):
     meta = summary["metadata"]
     counts = summary["counts"]
+    studio_counts = summary.get("studio_counts") or {}
+    studio_roles = summary.get("studio_roles") or {}
+    studio_ver = studio_counts.get("version", "studio-v2")
     exec_rubric = _rubric_result(summary["agents"].get("executive-operations", {}).get("evaluation"))
     sem_badge = "Required (demo=False)" if exec_rubric.get("semantic_review_required") else "Not set"
 
@@ -116,7 +177,57 @@ def build_html_report(summary, checkpoint_draft):
             "blocked": "badge-blocked",
             "failed": "badge-failed",
             "succeeded": "badge-ok",
+            "draft": "badge-review",
+            "fixture_complete": "badge-ok",
+            "not_applicable": "badge-neutral",
         }.get(status, "badge-neutral")
+
+    studio_section_html = ""
+    if studio_roles:
+        studio_rows = []
+        for idx, (role, info) in enumerate(studio_roles.items(), start=1):
+            ev = info.get("evaluation") or {}
+            out = info.get("output") or {}
+            role_status = info.get("role_status") or "-"
+            blockers = out.get("blockers") or []
+            blocker_html = (
+                f"<div class='blocker-note'><strong>Blocker:</strong> {escape('; '.join(blockers))}</div>"
+                if blockers
+                else ""
+            )
+            studio_rows.append(
+                f"""
+                <article class="card studio-card">
+                  <div class="card-head">
+                    <div>
+                      <h3>{idx}. {escape(role)} <span class="role-title">— {escape(str(info.get('title', role)))}</span></h3>
+                      <div class="meta-line">
+                        Contract: <code>{escape(str(info.get('contract', f'studio.{role}@1')))}</code> ·
+                        Task #{escape(str(info['task_id']))} ·
+                        Latency: {escape(str(info.get('elapsed_ms')))} ms ·
+                        Passed: {escape(str(ev.get('passed')))}
+                      </div>
+                    </div>
+                    <div class="badges">
+                      <span class="badge {badge_class(role_status)}">artifact: {escape(str(role_status))}</span>
+                      <span class="badge {badge_class(info['status'])}">task: {escape(info['status'])}</span>
+                    </div>
+                  </div>
+                  <p class="role-summary">{escape(str(out.get('summary', '')))}</p>
+                  {blocker_html}
+                  <details><summary>Role Artifact &amp; Receipt (JSON)</summary>
+                    <pre class="code-block">{escape(json.dumps({"receipt_sha256": info.get("receipt_sha256"), "output": out, "evaluation": ev}, indent=2))}</pre>
+                  </details>
+                </article>
+                """
+            )
+        studio_section_html = (
+            f"<section class='domain-section'>"
+            f"<h2>Engineering Studio — {len(studio_roles)} Roles ({escape(studio_ver)}) "
+            f"<span class='db-tag'>studio/state.db</span></h2>"
+            f"<div class='studio-grid'>{''.join(studio_rows)}</div>"
+            f"</section>"
+        )
 
     domain_sections = []
     for domain in ("personal", "business"):
@@ -260,7 +371,16 @@ def build_html_report(summary, checkpoint_draft):
   .badge-blocked {{ background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }}
   .badge-failed {{ background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }}
   .badge-ok {{ background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }}
+  .badge-neutral {{ background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }}
   .pill-warn {{ background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }}
+  .studio-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }}
+  .studio-card {{ margin-bottom: 0; }}
+  .role-title {{ color: var(--muted); font-weight: 500; font-size: 0.9rem; }}
+  .role-summary {{ margin: 10px 0 6px; font-size: 0.88rem; color: #e2e8f0; }}
+  .blocker-note {{
+    margin-top: 8px; padding: 8px 10px; border-radius: 6px; font-size: 0.82rem;
+    background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fde68a;
+  }}
   .alert-error {{
     margin-top: 12px; padding: 10px 14px; border-radius: 8px;
     background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.4); color: #fecaca;
@@ -305,13 +425,14 @@ def build_html_report(summary, checkpoint_draft):
     </header>
 
     <section class="metrics">
-      <div class="metric"><div class="label">Rubric Passed</div><div class="val">{counts['rubric_passed']} / {counts['total']}</div></div>
-      <div class="metric"><div class="label">Awaiting Review</div><div class="val">{counts['review']}</div></div>
-      <div class="metric"><div class="label">Blocked</div><div class="val">{counts['blocked']}</div></div>
-      <div class="metric"><div class="label">Failed</div><div class="val">{counts['failed']}</div></div>
+      <div class="metric"><div class="label">Studio Roles ({escape(studio_ver)})</div><div class="val">{studio_counts.get('rubric_passed', 0)} / {studio_counts.get('total', len(studio_roles))}</div></div>
+      <div class="metric"><div class="label">Domain Agents Passed</div><div class="val">{counts['rubric_passed']} / {counts['total']}</div></div>
+      <div class="metric"><div class="label">Awaiting Review</div><div class="val">{studio_counts.get('review', 0) + counts['review']}</div></div>
+      <div class="metric"><div class="label">Blocked / Failed</div><div class="val">{studio_counts.get('blocked', 0) + counts['blocked']} / {studio_counts.get('failed', 0) + counts['failed']}</div></div>
       <div class="metric"><div class="label">Semantic Review</div><div class="val" style="font-size:1rem;">{escape(sem_badge)}</div></div>
     </section>
 
+    {studio_section_html}
     {''.join(domain_sections)}
 
     <section class="checkpoint-box">

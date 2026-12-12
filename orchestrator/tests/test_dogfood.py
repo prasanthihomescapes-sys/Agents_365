@@ -14,12 +14,34 @@ from domain_contracts import SPECS
 from dogfood_runner import (
     OLLAMA_UNAVAILABLE_ERROR,
     SIX_AGENTS,
+    STUDIO_CATALOG,
+    STUDIO_ROLES,
+    STUDIO_VERSION,
     ensure_outside_repo,
     poll_once,
     run_dogfood_once,
 )
-from repo_signals import build_domain_signals
+from engineering_roles import INTAKE as STUDIO_INTAKE
+from repo_signals import build_domain_signals, build_studio_request
 from signal_bus import Client
+
+EXPECTED_STUDIO_ROLES = (
+    "requirements",
+    "delivery",
+    "architecture",
+    "ux",
+    "data",
+    "infrastructure",
+    "network",
+    "security",
+    "build_systems",
+    "build",
+    "code_review",
+    "qa",
+    "docs",
+    "operations",
+    "release",
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ORCH_DIR = Path(__file__).resolve().parents[1]
@@ -127,6 +149,21 @@ class _LoopbackOllamaServer:
 
 
 class DogfoodRunnerTests(unittest.TestCase):
+    def test_studio_roster_and_intake_request_cover_all_15_roles(self):
+        self.assertEqual(STUDIO_VERSION, "studio-v2")
+        self.assertEqual(STUDIO_ROLES, EXPECTED_STUDIO_ROLES)
+        self.assertEqual(len(STUDIO_ROLES), 15)
+        self.assertEqual(tuple(STUDIO_CATALOG.keys()), EXPECTED_STUDIO_ROLES)
+
+        request = build_studio_request(
+            REPO_ROOT,
+            ref="HEAD",
+            pr_summaries=[{"number": 43, "title": "Add polling runner"}],
+        )
+        validate(request, STUDIO_INTAKE)
+        self.assertEqual(request["data_class"], "Synthetic or non-sensitive only")
+        self.assertGreaterEqual(len(request["criteria"]), 2)
+
     def test_real_repo_signals_conform_to_all_six_contracts(self):
         signals, meta = build_domain_signals(
             REPO_ROOT,
@@ -136,6 +173,8 @@ class DogfoodRunnerTests(unittest.TestCase):
             pr_summaries=[{"number": 42, "title": "Add polling runner", "sha": "abc1234", "ref": "pr-42"}],
         )
         self.assertEqual(set(signals), set(SIX_AGENTS))
+        self.assertEqual(meta["studio_role_count"], 15)
+        self.assertEqual(tuple(meta["studio_roles"]), EXPECTED_STUDIO_ROLES)
         self.assertEqual(len(meta["commit_sha"]), 40)
         for agent_name, (domain, kind, payload) in signals.items():
             spec_domain, spec_kind, in_schema, _ = SPECS[agent_name]
@@ -174,6 +213,18 @@ class DogfoodRunnerTests(unittest.TestCase):
                 as_of="2026-12-11",
             )
             self.assertEqual(summary["counts"], {"total": 6, "review": 6, "blocked": 0, "failed": 0, "rubric_passed": 6})
+            self.assertEqual(
+                summary["studio_counts"],
+                {"version": "studio-v2", "total": 15, "review": 15, "blocked": 0, "failed": 0, "rubric_passed": 15},
+            )
+            self.assertEqual(tuple(summary["studio_roles"].keys()), EXPECTED_STUDIO_ROLES)
+            for role in EXPECTED_STUDIO_ROLES:
+                role_info = summary["studio_roles"][role]
+                self.assertEqual(role_info["status"], "review")
+                self.assertTrue(role_info["evaluation"]["passed"])
+                self.assertEqual(role_info["output"]["role"], role)
+            self.assertEqual(summary["studio_roles"]["build"]["role_status"], "blocked")
+            self.assertEqual(summary["studio_roles"]["release"]["role_status"], "blocked")
             self.assertTrue(ollama.requests)
             self.assertEqual(ollama.requests[0]["model"], "qwen2.5:3b")
             self.assertIs(ollama.requests[0]["stream"], False)
@@ -184,19 +235,28 @@ class DogfoodRunnerTests(unittest.TestCase):
             self.assertTrue(exec_info["evaluation"]["rubric_result"]["semantic_review_required"])
             self.assertTrue(exec_info["output"]["meeting"]["accepted"])
 
-            # Separate personal and business SQLite databases outside the repository.
+            # Separate studio, personal, and business SQLite databases outside the repository.
             db_root = Path(tmp) / "db"
+            self.assertTrue((db_root / "studio" / "state.db").is_file())
             self.assertTrue((db_root / "personal" / "state.db").is_file())
             self.assertTrue((db_root / "business" / "state.db").is_file())
 
-            # Review bundle and CHECKPOINTS draft exist and cite exact commit SHA, model, and pass count.
+            # Review bundle and CHECKPOINTS draft exist and cite exact commit SHA, model, 15 Studio roles, and pass counts.
             for key in ("html", "markdown", "checkpoint_draft", "json"):
                 self.assertTrue(Path(summary["bundle_paths"][key]).is_file())
             cp_text = Path(summary["bundle_paths"]["checkpoint_draft"]).read_text(encoding="utf-8")
+            md_text = Path(summary["bundle_paths"]["markdown"]).read_text(encoding="utf-8")
+            html_text = Path(summary["bundle_paths"]["html"]).read_text(encoding="utf-8")
             self.assertIn(summary["metadata"]["commit_sha"], cp_text)
             self.assertIn("qwen2.5:3b", cp_text)
+            self.assertIn("15/15", cp_text)
             self.assertIn("6/6", cp_text)
             self.assertIn("semantic_review_required=true", cp_text)
+            for role in EXPECTED_STUDIO_ROLES:
+                self.assertIn(role, cp_text)
+                self.assertIn(role, md_text)
+                self.assertIn(role, html_text)
+                self.assertIn(STUDIO_CATALOG[role], html_text)
 
             # Owner explicitly reviews via client_cli.py (--accept and --no-accept).
             exec_tid = str(exec_info["task_id"])
@@ -255,6 +315,10 @@ class DogfoodRunnerTests(unittest.TestCase):
                 as_of="2026-12-11",
             )
             self.assertEqual(summary["counts"], {"total": 6, "review": 5, "blocked": 0, "failed": 1, "rubric_passed": 5})
+            self.assertEqual(
+                summary["studio_counts"],
+                {"version": "studio-v2", "total": 15, "review": 15, "blocked": 0, "failed": 0, "rubric_passed": 15},
+            )
             exec_info = summary["agents"]["executive-operations"]
             self.assertEqual(exec_info["status"], "failed")
             self.assertEqual(exec_info["diagnostic_error"], OLLAMA_UNAVAILABLE_ERROR)
