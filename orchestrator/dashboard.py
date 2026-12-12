@@ -1,11 +1,18 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 import json
+import sys
 import tempfile
+from pathlib import Path
 from uuid import uuid4
 import streamlit as st
 from signal_bus import Client
 from evals.golden_domains import CASES
 from domain_contracts import EDITIONS
+
+_MEETING_DIR = str(Path(__file__).resolve().parents[1] / "meeting-to-action")
+if _MEETING_DIR not in sys.path:
+    sys.path.insert(0, _MEETING_DIR)
+from ui_helpers import render_plain_text_block
 
 st.set_page_config(page_title="Agents_365 | Owner dashboard",page_icon="📋",layout="wide")
 st.title("Agents_365")
@@ -63,7 +70,7 @@ if results:
                             st.markdown("**Draft meeting minutes**")
                             st.markdown(meeting["minutes"],unsafe_allow_html=False)
                             st.markdown("**Draft follow-up email**")
-                            st.code(meeting["email"],language=None)
+                            render_plain_text_block(meeting["email"])
                         st.json(row["result"])
                     if row["error"]:st.write("Reason:",row["error"])
                     if st.session_state["grades"][name]:st.json(st.session_state["grades"][name])
