@@ -2,6 +2,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+import workflow
 from core import Orchestrator
 from adapters import registry, SAMPLE
 from workflow import advance
@@ -52,3 +54,31 @@ class CohesionTests(unittest.TestCase):
         out=json.loads(self.o.get(t)["output"])
         self.assertEqual(len(out["records"]),1)
         self.assertEqual(out["records"][0]["owner"],"A")
+    def test_completed_advance_skips_resubmission_and_parses(self):
+        m=self.o.submit("meeting.minutes",{"transcript":SAMPLE,"demo":True},"meeting-complete")
+        self.drain()
+        advance(self.o,m,"2026-01-02");self.drain()
+        advance(self.o,m,"2026-01-02");self.drain()
+        expected=advance(self.o,m,"2026-01-02");self.drain()
+        with mock.patch.object(self.o,"submit",side_effect=AssertionError("submit should not be called")), \
+             mock.patch.object(workflow.json,"loads",side_effect=AssertionError("json.loads should not be called")):
+            again=advance(self.o,m,"2026-01-02")
+        self.assertEqual(again,expected)
+        self.assertFalse(again["degraded"])
+    def test_advance_loads_payload_on_demand_for_disabled_queued_branch(self):
+        m=self.o.submit("meeting.minutes",{"transcript":SAMPLE,"demo":True},"meeting-queued-degraded")
+        self.drain()
+        advance(self.o,m,"2026-01-02");self.drain()
+        waiting=advance(self.o,m,"2026-01-02")
+        self.assertEqual(waiting["waiting"],"branch acceptance")
+        # Leave risk queued, complete draft, and disable risk-deadline adapter.
+        draft_id=waiting["draft"]
+        risk_id=waiting["risk"]
+        self.o.set_adapter("risk-deadline@1",False,"owner","test")
+        # Run only the draft task while risk stays queued (not failed/blocked/rejected).
+        self.o.db.execute("UPDATE tasks SET status='succeeded',agent='followup-drafting@1',output=? WHERE id=?",
+            (json.dumps({"drafts":[]}),draft_id))
+        self.assertEqual(self.o.get(risk_id,columns=("status",))["status"],"queued")
+        res=advance(self.o,m,"2026-01-02")
+        self.assertTrue(res["degraded"])
+        self.assertIn("brief",res)

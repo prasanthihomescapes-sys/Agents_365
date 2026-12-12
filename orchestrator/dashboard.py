@@ -38,7 +38,7 @@ if st.button("Run fictional golden transactions",type="primary"):
                     if name in disabled:o.set_adapter(name+"@1",False,"demo-owner","sandbox simulation")
                     t=c.publish(d,"fixture",str(uuid4()),k,p)
                     o.run_one()
-                    row=o.get(t)
+                    row=o.get(t,columns=("status","output","error","evaluation"))
                     results[name]={"state":row["status"],"result":json.loads(row["output"]) if row["output"] else None,"error":row["error"]}
                     grades[name]=json.loads(row["evaluation"]) if row["evaluation"] else None
             finally:c.close()

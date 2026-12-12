@@ -18,6 +18,11 @@ POLICY_VERSION = "4"
 LEASE_SECONDS = 300
 TRAIN_COUNT = 5
 HOLDOUT_COUNT = 3
+TASK_COLUMNS = frozenset({
+    "id", "idem", "kind", "payload", "input_hash", "status", "attempts",
+    "lease", "expires", "created", "finished", "route_key", "agent",
+    "mode", "output", "evaluation", "elapsed_ms", "error", "rule_id",
+})
 
 def encode(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -157,12 +162,16 @@ class Orchestrator:
         self.db.execute("INSERT INTO events(at,event,details) VALUES (?,?,?)",
                         (time.time(), name, encode(details)))
 
-    def submit(self, kind, payload, idem, occurrence=None):
+    def submit(self, kind, payload, idem, occurrence=None, encoded_payload=None):
         if not idem or not self.registry.eligible(kind, payload):
             raise ValueError("Missing idempotency key or no eligible contract")
-        if len(encode(payload).encode()) > 100_000:
+        if encoded_payload is None:
+            encoded_payload = encode(payload)
+        if len(encoded_payload.encode()) > 100_000:
             raise ValueError("Payload too large")
-        digest = fingerprint([kind,payload] if occurrence is None else [kind,payload,occurrence])
+        digest_input = (f"[{encode(kind)}, {encoded_payload}]" if occurrence is None
+                        else f"[{encode(kind)}, {encoded_payload}, {encode(occurrence)}]")
+        digest = hashlib.sha256(digest_input.encode()).hexdigest()
         with self.tx():
             old = self.db.execute("SELECT task_id AS id,input_hash FROM submissions WHERE idem=?", (idem,)).fetchone()
             if not old:
@@ -177,7 +186,7 @@ class Orchestrator:
                 self.event("deduplicated", task=duplicate["id"])
                 return duplicate["id"]
             cur = self.db.execute("INSERT INTO tasks(idem,kind,payload,input_hash,status,created) VALUES (?,?,?,?,?,?)",
-                                  (idem,kind,encode(payload),digest,"queued",time.time()))
+                                  (idem,kind,encoded_payload,digest,"queued",time.time()))
             self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,cur.lastrowid))
             self.event("submitted", task=cur.lastrowid, kind=kind)
             return cur.lastrowid
@@ -190,7 +199,7 @@ class Orchestrator:
                 status = "queued" if row["attempts"] < 2 else "failed"
                 self.db.execute("UPDATE tasks SET status=?,lease=NULL,expires=NULL,error='lease_expired' WHERE id=?", (status,row["id"]))
                 self.event("lease_expired", task=row["id"], status=status)
-            row = self.db.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+            row = self.db.execute("SELECT id FROM tasks WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
             if not row:
                 return None
             lease = uuid.uuid4().hex
@@ -217,8 +226,9 @@ class Orchestrator:
     def adapter_status(self):
         return [{"agent":a,"enabled":self.adapter_generation(a)[0],"generation":self.adapter_generation(a)[1]} for a in sorted(self.registry.entries)]
 
-    def route(self, task):
-        payload = json.loads(task["payload"])
+    def route(self, task, payload=None):
+        if payload is None:
+            payload = json.loads(task["payload"])
         candidates = [a for a in self.registry.eligible(task["kind"],payload) if self.adapter_generation(a)[0]]
         if not candidates:
             raise AdapterStopped("No enabled eligible agent")
@@ -249,11 +259,11 @@ class Orchestrator:
         plan=None
         generation=None
         try:
-            route_key,agent,mode,rule_id = self.route(task)
+            payload = json.loads(task["payload"])
+            route_key,agent,mode,rule_id = self.route(task, payload=payload)
             contract,handler,evaluator = self.registry.entries[agent]
             max_attempts=contract.max_attempts
             # All managed invocations pass through this boundary.
-            payload=json.loads(task["payload"])
             validate(payload,contract.input_schema)
             identity=f"{self.client}/{agent}"
             enabled,generation=self.adapter_generation(agent)
@@ -264,13 +274,15 @@ class Orchestrator:
                   "steps":list(contract.steps),"effects":list(contract.effects),"adapter_generation":generation,
                   "max_seconds":contract.max_seconds,"max_attempts":contract.max_attempts,
                   "output_schema":contract.output_schema,"success_metric":contract.success_metric}
+            encoded_plan=encode(plan)
+            plan_hash=hashlib.sha256(encoded_plan.encode()).hexdigest()
             with self.tx():
                 owned=self.db.execute("SELECT 1 FROM tasks WHERE id=? AND lease=? AND status='running' AND expires>?",
                                       (task["id"],task["lease"],time.time())).fetchone()
                 if not owned: raise RuntimeError("Lost lease before execution")
                 self.db.execute("INSERT INTO attempt_plans VALUES (?,?,?,?,?,?)",
-                                (task["id"],task["attempts"],identity,fingerprint(plan),encode(plan),time.time()))
-                self.event("plan_frozen",task=task["id"],attempt=task["attempts"],agent_identity=identity,plan_hash=fingerprint(plan))
+                                (task["id"],task["attempts"],identity,plan_hash,encoded_plan,time.time()))
+                self.event("plan_frozen",task=task["id"],attempt=task["attempts"],agent_identity=identity,plan_hash=plan_hash)
             def record(event):
                 with self.tx():
                     self.event("operation",task=task["id"],attempt=task["attempts"],agent_identity=identity,**event)
@@ -417,6 +429,15 @@ class Orchestrator:
         return [dict(row) for row in self.db.execute("""SELECT agent,mode,status,count(*) AS tasks,
                 round(avg(elapsed_ms),1) AS avg_ms FROM tasks GROUP BY agent,mode,status ORDER BY agent,mode,status""")]
 
-    def get(self,task_id):
-        row=self.db.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
+    def get(self,task_id,columns=None):
+        if columns is None:
+            sql="SELECT * FROM tasks WHERE id=?"
+        else:
+            if isinstance(columns,str):
+                raise ValueError("columns must be an iterable of column names")
+            cols=tuple(columns)
+            if not cols or any(not isinstance(c,str) or c not in TASK_COLUMNS for c in cols):
+                raise ValueError("Unknown task column")
+            sql=f"SELECT {', '.join(cols)} FROM tasks WHERE id=?"
+        row=self.db.execute(sql,(task_id,)).fetchone()
         return dict(row) if row else None
