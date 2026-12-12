@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 from core import Orchestrator
-from adapters import registry,SAMPLE
+from adapters import registry
 from workflow import advance
 
 def main():
@@ -34,7 +34,12 @@ def main():
     o=Orchestrator(a.db,a.client,reg)
     if a.command=="submit":
         if not a.demo and not a.file: p.error("--file or --demo is required")
-        out=o.submit("meeting.minutes",{"transcript":SAMPLE if a.demo else a.file.read_text(encoding="utf-8"),"demo":a.demo,"model":a.model},a.idempotency_key or uuid4().hex)
+        if a.demo:
+            from adapters import SAMPLE
+            transcript=SAMPLE
+        else:
+            transcript=a.file.read_text(encoding="utf-8")
+        out=o.submit("meeting.minutes",{"transcript":transcript,"demo":a.demo,"model":a.model},a.idempotency_key or uuid4().hex)
     elif a.command=="run": out=o.run_one()
     elif a.command=="worker":
         while True:

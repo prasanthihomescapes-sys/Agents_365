@@ -1,7 +1,10 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+import adapters
 from core import Orchestrator
 from adapters import registry, SAMPLE
 from workflow import advance
@@ -52,3 +55,24 @@ class CohesionTests(unittest.TestCase):
         out=json.loads(self.o.get(t)["output"])
         self.assertEqual(len(out["records"]),1)
         self.assertEqual(out["records"][0]["owner"],"A")
+    def test_lazy_import_isolation(self):
+        orchestrator_dir=Path(__file__).resolve().parents[1]
+        code=(
+            "import sys, adapters, domain_contracts, signal_bus, client_cli, cli; "
+            "bad=[m for m in sys.modules if m=='agent' or m=='langchain_core' or m.startswith('langchain_core.')]; "
+            "assert not bad, f'Unexpected eager imports: {bad}'"
+        )
+        proc=subprocess.run([sys.executable,"-c",code],cwd=orchestrator_dir,capture_output=True,text=True)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+    def test_adapters_lazy_sample_and_unknown_attr(self):
+        meeting_dir=str(Path(__file__).resolve().parents[2]/"meeting-to-action")
+        if meeting_dir not in sys.path:
+            sys.path.insert(0,meeting_dir)
+        import agent
+        self.assertEqual(SAMPLE,agent.SAMPLE)
+        self.assertEqual(adapters.SAMPLE,agent.SAMPLE)
+        self.assertEqual(sys.path.count(meeting_dir),1)
+        with self.assertRaises(AttributeError):
+            _ = adapters.nonexistent_attribute
+        with self.assertRaises(AttributeError):
+            _ = adapters.build_graph
