@@ -8,9 +8,43 @@ import tempfile
 import time
 from pathlib import Path
 
+STDERR_ERROR_LIMIT = 4096
+ALLOWED_WORKER_ERROR_CODES = frozenset({
+    "ollama_unreachable",
+    "ollama_timeout",
+    "ollama_http_error",
+    "ollama_response_too_large",
+    "ollama_invalid_envelope",
+})
+
 class AdapterStopped(RuntimeError): pass
 class AdapterTimeout(RuntimeError): pass
-class AdapterFailure(RuntimeError): pass
+class AdapterFailure(RuntimeError):
+    def __init__(self, message, *, error_code="worker_failed", retryable=True):
+        super().__init__(message)
+        self.error_code = error_code
+        self.retryable = retryable
+
+class AdapterDependencyUnavailable(AdapterFailure):
+    def __init__(self, message, *, error_code="ollama_unreachable"):
+        super().__init__(message, error_code=error_code, retryable=False)
+
+def _parse_worker_error(stderr_file):
+    stderr_file.seek(0)
+    raw = stderr_file.read(STDERR_ERROR_LIMIT + 1)
+    if not raw or len(raw) > STDERR_ERROR_LIMIT:
+        return None, True
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None, True
+    if not isinstance(payload, dict) or set(payload) != {"error_code", "retryable"}:
+        return None, True
+    code = payload.get("error_code")
+    retryable = payload.get("retryable")
+    if not isinstance(code, str) or code not in ALLOWED_WORKER_ERROR_CODES or type(retryable) is not bool:
+        return None, True
+    return code, retryable
 
 class ProcessAdapter:
     def __init__(self,name,timeout):
@@ -43,7 +77,13 @@ class ProcessAdapter:
                         except subprocess.TimeoutExpired:
                             first=False
                     if not permitted(): raise AdapterStopped("disabled before output")
-                    if proc.returncode!=0: raise AdapterFailure("worker exited unsuccessfully")
+                    if proc.returncode!=0:
+                        error_code, retryable = _parse_worker_error(stderr)
+                        if error_code is None:
+                            raise AdapterFailure("worker exited unsuccessfully", error_code="worker_failed", retryable=True)
+                        if not retryable:
+                            raise AdapterDependencyUnavailable("worker dependency unavailable", error_code=error_code)
+                        raise AdapterFailure("worker exited unsuccessfully", error_code=error_code, retryable=True)
                     stdout.seek(0)
                     raw=stdout.read(1_000_001)
                     if len(raw)>1_000_000: raise AdapterFailure("worker output exceeds limit")
