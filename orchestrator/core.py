@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
-from jsonschema import validate
+from jsonschema.validators import validator_for
 
 from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
@@ -24,6 +24,21 @@ def encode(value):
 
 def fingerprint(value):
     return hashlib.sha256(encode(value).encode()).hexdigest()
+
+def _compile_validator(schema):
+    cls = validator_for(schema)
+    cls.check_schema(schema)
+    return cls(schema)
+
+@dataclass(frozen=True)
+class _VerifiedEligibility:
+    registry: object
+    kind: str
+    payload_digest: str
+    candidates: tuple
+    schema_digest: str
+    payload: object = None
+    encoded_payload: str = None
 
 @dataclass(frozen=True)
 class Contract:
@@ -52,6 +67,7 @@ class Contract:
 class Registry:
     def __init__(self):
         self.entries = {}
+        self.validators = {}
 
     def register(self, contract, handler, evaluator):
         if contract.steps != ("execute",):
@@ -62,14 +78,42 @@ class Registry:
             raise ValueError("External or irreversible effects are forbidden")
         if not 0 < contract.max_seconds < LEASE_SECONDS or not 1 <= contract.max_attempts <= 2:
             raise ValueError("Invalid execution budget")
+        in_validator = _compile_validator(contract.input_schema)
+        out_validator = _compile_validator(contract.output_schema)
         self.entries[contract.identity] = (contract, handler, evaluator)
+        self.validators[contract.identity] = (in_validator, out_validator)
+
+    def _input_validator(self, identity, contract):
+        pair = self.validators.get(identity)
+        if pair is None or pair[0].schema is not contract.input_schema:
+            in_v = _compile_validator(contract.input_schema)
+            out_v = pair[1] if pair is not None and pair[1].schema is contract.output_schema else _compile_validator(contract.output_schema)
+            pair = (in_v, out_v)
+            self.validators[identity] = pair
+        return pair[0]
+
+    def output_validator(self, identity):
+        contract = self.entries[identity][0]
+        pair = self.validators.get(identity)
+        if pair is None or pair[1].schema is not contract.output_schema:
+            in_v = pair[0] if pair is not None and pair[0].schema is contract.input_schema else _compile_validator(contract.input_schema)
+            out_v = _compile_validator(contract.output_schema)
+            pair = (in_v, out_v)
+            self.validators[identity] = pair
+        return pair[1]
+
+    def input_schema_digest(self, kind):
+        schemas = [(identity, c.input_schema)
+                   for identity, (c, _, _) in sorted(self.entries.items())
+                   if kind in c.kinds]
+        return fingerprint(schemas)
 
     def eligible(self, kind, payload):
         candidates = []
         for identity, (c, _, _) in sorted(self.entries.items()):
             if kind in c.kinds:
                 try:
-                    validate(payload, c.input_schema)
+                    self._input_validator(identity, c).validate(payload)
                     candidates.append(identity)
                 except Exception:
                     continue
@@ -80,6 +124,7 @@ class Orchestrator:
         if not client or not client.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Client ID must be alphanumeric with optional - or _")
         self.client, self.registry, self.planner = client, registry, planner
+        self._validation_attestations = {}
         path = Path(db)
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
@@ -157,10 +202,28 @@ class Orchestrator:
         self.db.execute("INSERT INTO events(at,event,details) VALUES (?,?,?)",
                         (time.time(), name, encode(details)))
 
-    def submit(self, kind, payload, idem, occurrence=None):
-        if not idem or not self.registry.eligible(kind, payload):
+    def submit(self, kind, payload, idem, occurrence=None, _verified=None):
+        if not idem:
             raise ValueError("Missing idempotency key or no eligible contract")
-        if len(encode(payload).encode()) > 100_000:
+        schema_digest = self.registry.input_schema_digest(kind)
+        encoded_payload = None
+        if (isinstance(_verified, _VerifiedEligibility)
+            and _verified.registry is self.registry
+            and _verified.kind == kind
+            and _verified.schema_digest == schema_digest
+            and _verified.candidates):
+            encoded_payload = _verified.encoded_payload if _verified.payload is payload and _verified.encoded_payload is not None else encode(payload)
+            if hashlib.sha256(encoded_payload.encode()).hexdigest() == _verified.payload_digest:
+                candidates = list(_verified.candidates)
+            else:
+                candidates = self.registry.eligible(kind, payload)
+        else:
+            candidates = self.registry.eligible(kind, payload)
+        if not candidates:
+            raise ValueError("Missing idempotency key or no eligible contract")
+        if encoded_payload is None:
+            encoded_payload = encode(payload)
+        if len(encoded_payload.encode()) > 100_000:
             raise ValueError("Payload too large")
         digest = fingerprint([kind,payload] if occurrence is None else [kind,payload,occurrence])
         with self.tx():
@@ -170,16 +233,19 @@ class Orchestrator:
             if old:
                 if old["input_hash"] != digest:
                     raise ValueError("Idempotency key reused with different input")
+                self._validation_attestations[old["id"]] = (digest, kind, tuple(candidates), schema_digest)
                 return old["id"]
             duplicate = self.db.execute("SELECT id FROM tasks WHERE input_hash=? ORDER BY id LIMIT 1",(digest,)).fetchone()
             if duplicate:
                 self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,duplicate["id"]))
                 self.event("deduplicated", task=duplicate["id"])
+                self._validation_attestations[duplicate["id"]] = (digest, kind, tuple(candidates), schema_digest)
                 return duplicate["id"]
             cur = self.db.execute("INSERT INTO tasks(idem,kind,payload,input_hash,status,created) VALUES (?,?,?,?,?,?)",
-                                  (idem,kind,encode(payload),digest,"queued",time.time()))
+                                  (idem,kind,encoded_payload,digest,"queued",time.time()))
             self.db.execute("INSERT INTO submissions VALUES (?,?,?)",(idem,digest,cur.lastrowid))
             self.event("submitted", task=cur.lastrowid, kind=kind)
+            self._validation_attestations[cur.lastrowid] = (digest, kind, tuple(candidates), schema_digest)
             return cur.lastrowid
 
     def claim(self):
@@ -217,9 +283,20 @@ class Orchestrator:
     def adapter_status(self):
         return [{"agent":a,"enabled":self.adapter_generation(a)[0],"generation":self.adapter_generation(a)[1]} for a in sorted(self.registry.entries)]
 
-    def route(self, task):
-        payload = json.loads(task["payload"])
-        candidates = [a for a in self.registry.eligible(task["kind"],payload) if self.adapter_generation(a)[0]]
+    def route(self, task, payload=None):
+        task_id = task["id"] if "id" in task.keys() else None
+        att = self._validation_attestations.get(task_id)
+        if (att is not None
+            and att[0] == task["input_hash"]
+            and att[1] == task["kind"]
+            and att[3] == self.registry.input_schema_digest(task["kind"])
+            and all(a in self.registry.entries for a in att[2])):
+            eligible = list(att[2])
+        else:
+            if payload is None:
+                payload = json.loads(task["payload"])
+            eligible = self.registry.eligible(task["kind"], payload)
+        candidates = [a for a in eligible if self.adapter_generation(a)[0]]
         if not candidates:
             raise AdapterStopped("No enabled eligible agent")
         key = fingerprint([POLICY_VERSION, task["kind"],
@@ -249,12 +326,11 @@ class Orchestrator:
         plan=None
         generation=None
         try:
-            route_key,agent,mode,rule_id = self.route(task)
+            payload = json.loads(task["payload"])
+            route_key,agent,mode,rule_id = self.route(task, payload=payload)
             contract,handler,evaluator = self.registry.entries[agent]
             max_attempts=contract.max_attempts
             # All managed invocations pass through this boundary.
-            payload=json.loads(task["payload"])
-            validate(payload,contract.input_schema)
             identity=f"{self.client}/{agent}"
             enabled,generation=self.adapter_generation(agent)
             if not enabled: raise AdapterStopped("disabled")
@@ -282,7 +358,8 @@ class Orchestrator:
                 return handler(payload)  # trusted in-process test fixtures only
             gate=ExecutionGate(plan,record,{"execute":invoke})
             output=gate.execute("execute",payload)
-            evaluation=grade(contract,plan,gate.actual,payload,output,evaluator)
+            evaluation=grade(contract,plan,gate.actual,payload,output,evaluator,
+                             output_validator=self.registry.output_validator(agent))
             if not gate.complete():
                 evaluation["passed"]=False
                 evaluation["score"]=0
@@ -318,6 +395,8 @@ class Orchestrator:
             self.event("execution",task=task["id"],agent=agent,mode=mode,status=status,elapsed_ms=elapsed,error=error)
             if rule_id and status in ("failed","queued","blocked"):
                 self._revoke(rule_id,"execution_failure")
+        if status != "queued":
+            self._validation_attestations.pop(task["id"], None)
         return task["id"]
 
     def output_current(self,task):

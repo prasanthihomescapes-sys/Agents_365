@@ -1,7 +1,7 @@
 """Independent, deterministic execution gates. No model or agent self-grading."""
 from jsonschema import validate
 
-def grade(contract, plan, actual, payload, output, rubric):
+def grade(contract, plan, actual, payload, output, rubric, output_validator=None):
     expected=plan["steps"]
     completed=[e["step"] for e in actual if e["phase"]=="completed"]
     started=[e["step"] for e in actual if e["phase"]=="started"]
@@ -9,7 +9,10 @@ def grade(contract, plan, actual, payload, output, rubric):
             "output_schema":False,"rubric":False}
     details={}
     try:
-        validate(output,contract.output_schema)
+        if output_validator is not None:
+            output_validator.validate(output)
+        else:
+            validate(output,contract.output_schema)
         checks["output_schema"]=True
         result=rubric(payload,output)
         if isinstance(result,dict) and type(result.get("passed")) is bool:
