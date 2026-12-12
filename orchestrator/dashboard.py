@@ -1,6 +1,7 @@
 """Public fictional demo. No private inputs, credentials or persistent client data."""
 import json
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 import streamlit as st
 from signal_bus import Client
@@ -32,13 +33,20 @@ if st.button("Run fictional golden transactions",type="primary"):
         with tempfile.TemporaryDirectory() as root:
             c=Client(root,"public-demo",edition)
             try:
+                tasks={}
                 for name in EDITIONS[edition]:
                     d,k,p,expected=CASES[name]
                     o=c.domains[d]
                     if name in disabled:o.set_adapter(name+"@1",False,"demo-owner","sandbox simulation")
                     t=c.publish(d,"fixture",str(uuid4()),k,p)
-                    o.run_one()
-                    row=o.get(t)
+                    tasks[name]=(d,t)
+                if c.domains:
+                    with ThreadPoolExecutor(max_workers=min(2,len(c.domains))) as pool:
+                        futures=[pool.submit(o.run_concurrent,2) for o in c.domains.values()]
+                        for future in futures:future.result()
+                for name in EDITIONS[edition]:
+                    d,t=tasks[name]
+                    row=c.domains[d].get(t)
                     results[name]={"state":row["status"],"result":json.loads(row["output"]) if row["output"] else None,"error":row["error"]}
                     grades[name]=json.loads(row["evaluation"]) if row["evaluation"] else None
             finally:c.close()
