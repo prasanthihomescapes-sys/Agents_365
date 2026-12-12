@@ -1,12 +1,13 @@
 """Public demo: fictional fixture only, no arbitrary input or live model."""
 import streamlit as st
 from agent import SAMPLE, build_graph
+from ui_helpers import render_plain_text_block
 
 st.set_page_config(page_title="Agents 365 | Meeting-to-Action", page_icon="📋")
 st.title("Meeting-to-Action")
 st.caption("Agents 365 • LangGraph • Human-controlled workflow")
 st.info("Public demonstration: fictional transcript and deterministic extraction. The actual LangGraph workflow runs; no live LLM or private data is used.")
-st.code(SAMPLE, language=None)
+render_plain_text_block(SAMPLE)
 if st.button("Run LangGraph workflow", type="primary"):
     st.session_state["public_result"] = build_graph().invoke({"transcript": SAMPLE, "demo": True})
 if "public_result" in st.session_state:
@@ -17,7 +18,7 @@ if "public_result" in st.session_state:
     b.metric("Actions", sum(i["kind"]=="action" for i in result["accepted"]))
     c.metric("Open questions", sum(i["kind"]=="question" for i in result["accepted"]))
     st.markdown(result["minutes"])
-    st.code(result["email"], language=None)
+    render_plain_text_block(result["email"])
     st.download_button("Export draft minutes", result["minutes"], "minutes.md")
     st.caption("Exact quote checks do not establish semantic entailment. Human review required.")
 st.markdown("[Source code](https://github.com/prasanthihomescapes-sys/Agents_365/tree/main/meeting-to-action)")
