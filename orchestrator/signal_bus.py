@@ -19,6 +19,7 @@ class Client:
                 id TEXT PRIMARY KEY, source TEXT NOT NULL, occurrence TEXT NOT NULL,
                 digest TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
                 task_id INTEGER, created REAL NOT NULL)""")
+            o.db.execute("CREATE INDEX IF NOT EXISTS signals_undispatched ON signals(id) WHERE task_id IS NULL")
             self.domains[domain]=o
 
     def close(self):

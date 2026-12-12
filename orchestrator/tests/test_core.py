@@ -63,5 +63,24 @@ class Tests(unittest.TestCase):
         lease=self.o.claim()["lease"]
         self.o.db.execute("UPDATE tasks SET expires=0")
         self.assertNotEqual(self.o.claim()["lease"],lease)
+    def test_query_plans_use_task_indexes(self):
+        def plan(sql,args=()):
+            return "\n".join(r["detail"] for r in self.o.db.execute("EXPLAIN QUERY PLAN "+sql,args).fetchall())
+        self.assertIn("USING INDEX tasks_running_expires",
+                      plan("SELECT id,attempts FROM tasks WHERE status='running' AND expires<=?",(1.0,)))
+        self.assertIn("USING INDEX tasks_queued_id",
+                      plan("SELECT * FROM tasks WHERE status='queued' ORDER BY id LIMIT 1"))
+        obs_open=plan("""SELECT t.id,t.agent,t.input_hash,t.status,t.mode,r.accepted FROM tasks t
+                         LEFT JOIN reviews r ON r.task_id=t.id
+                         WHERE t.route_key=? AND t.id>? ORDER BY t.id""",("rk",0))
+        self.assertIn("USING INDEX tasks_route_key_id",obs_open)
+        self.assertNotIn("TEMP B-TREE",obs_open)
+        obs_bounded=plan("""SELECT t.id,t.agent,t.input_hash,t.status,t.mode,r.accepted FROM tasks t
+                            LEFT JOIN reviews r ON r.task_id=t.id
+                            WHERE t.route_key=? AND t.id>? AND t.id<=? ORDER BY t.id""",("rk",0,10))
+        self.assertIn("USING INDEX tasks_route_key_id",obs_bounded)
+        self.assertNotIn("TEMP B-TREE",obs_bounded)
+        reopened=Orchestrator(self.path,"client-a",self.reg,lambda k,c:"alpha@1")
+        reopened.db.close()
 
 if __name__=="__main__":unittest.main()

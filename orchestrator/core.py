@@ -107,6 +107,9 @@ class Orchestrator:
           idem TEXT PRIMARY KEY, input_hash TEXT NOT NULL, task_id INTEGER NOT NULL REFERENCES tasks(id)
         );
         CREATE INDEX IF NOT EXISTS tasks_input_hash ON tasks(input_hash);
+        CREATE INDEX IF NOT EXISTS tasks_running_expires ON tasks(expires) WHERE status='running';
+        CREATE INDEX IF NOT EXISTS tasks_queued_id ON tasks(id) WHERE status='queued';
+        CREATE INDEX IF NOT EXISTS tasks_route_key_id ON tasks(route_key, id);
         CREATE TABLE IF NOT EXISTS attempt_plans (
           task_id INTEGER NOT NULL REFERENCES tasks(id), attempt INTEGER NOT NULL,
           agent_identity TEXT NOT NULL, plan_hash TEXT NOT NULL, plan TEXT NOT NULL, created REAL NOT NULL,
