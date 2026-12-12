@@ -1,9 +1,10 @@
 """Deterministic signal ingress with persistent replay-safe routing."""
 import json
 import time
-from core import Orchestrator, fingerprint, encode
+from core import Orchestrator, fingerprint, encode, _VerifiedEligibility
 from domain_contracts import registry, SPECS
 from pathlib import Path
+import hashlib
 
 class Client:
     def __init__(self,root,client,edition):
@@ -28,28 +29,42 @@ class Client:
         if domain not in self.domains or not source or not occurrence:
             raise ValueError("Authorized domain, source and business occurrence required")
         o=self.domains[domain]
-        if not o.registry.eligible(kind,payload):raise ValueError("Signal not allowed in this domain or edition")
-        if len(encode(payload).encode())>100000:raise ValueError("Signal too large")
+        candidates=o.registry.eligible(kind,payload)
+        if not candidates:raise ValueError("Signal not allowed in this domain or edition")
+        encoded=encode(payload)
+        if len(encoded.encode())>100000:raise ValueError("Signal too large")
         # Inputs are trusted owner-supplied records. Reject repeated business entity IDs.
         for value in payload.values():
             if isinstance(value,list) and all(isinstance(x,dict) and "id" in x for x in value):
                 if len({x["id"] for x in value})!=len(value):raise ValueError("Duplicate entity IDs")
         sid=fingerprint([domain,source,occurrence,kind])
-        digest=fingerprint(payload)
+        digest=hashlib.sha256(encoded.encode()).hexdigest()
+        schema_digest=o.registry.input_schema_digest(kind)
         with o.tx():
             old=o.db.execute("SELECT digest FROM signals WHERE id=?",(sid,)).fetchone()
             if old and old[0]!=digest:raise ValueError("Signal occurrence reused with changed payload")
             o.db.execute("INSERT OR IGNORE INTO signals VALUES (?,?,?,?,?,?,NULL,?)",
-                (sid,source,occurrence,digest,kind,encode(payload),time.time()))
-        return self.dispatch(domain,sid)
+                (sid,source,occurrence,digest,kind,encoded,time.time()))
+        verified=_VerifiedEligibility(o.registry,kind,digest,tuple(candidates),schema_digest,payload,encoded)
+        return self.dispatch(domain,sid,_verified=verified)
 
-    def dispatch(self,domain,sid):
+    def dispatch(self,domain,sid,_verified=None):
         o=self.domains[domain]
         s=o.db.execute("SELECT * FROM signals WHERE id=?",(sid,)).fetchone()
         if not s:raise ValueError("Unknown signal")
         if s["task_id"] is not None:return s["task_id"]
         # Recoverable two-transaction handoff: submission idempotency survives a crash.
-        t=o.submit(s["kind"],json.loads(s["payload"]),"signal:"+sid,occurrence=sid)
+        if (isinstance(_verified,_VerifiedEligibility)
+            and _verified.registry is o.registry
+            and _verified.kind==s["kind"]
+            and _verified.payload_digest==s["digest"]
+            and _verified.schema_digest==o.registry.input_schema_digest(s["kind"])):
+            payload=_verified.payload
+            token=_verified
+        else:
+            payload=json.loads(s["payload"])
+            token=None
+        t=o.submit(s["kind"],payload,"signal:"+sid,occurrence=sid,_verified=token)
         with o.tx():
             o.db.execute("UPDATE signals SET task_id=? WHERE id=?",(t,sid))
         return t
