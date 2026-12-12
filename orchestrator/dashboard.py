@@ -13,11 +13,18 @@ st.caption("Personal and business productivity · Independent evaluation · Draf
 st.info("Public sandbox: fictional fixtures only. LangGraph and LangChain LCEL execute with deterministic transport, not live LLM inference. No account access or external actions.")
 st.caption("Executive workflow: LangChain prompt → transport → JSON parser | LangGraph extract → verify → retry or draft | independent rubric and owner review.")
 edition=st.selectbox("Edition",list(EDITIONS),index=3)
-if st.session_state.get("edition")!=edition:
+previous_edition=st.session_state.get("edition")
+if previous_edition!=edition:
     st.session_state["edition"]=edition
     st.session_state["disabled"]=[]
     st.session_state["results"]={}
     st.session_state["grades"]={}
+    if previous_edition is not None:
+        st.session_state["edition_status"]=f"Switched to {edition} edition. Agent availability and previous results were reset."
+    else:
+        st.session_state["edition_status"]=""
+if st.session_state.get("edition_status"):
+    st.info(st.session_state["edition_status"])
 disabled=st.session_state["disabled"]
 st.subheader("Agent availability")
 cols=st.columns(3)
@@ -26,7 +33,10 @@ for i,name in enumerate(EDITIONS[edition]):
         enabled=st.checkbox(name.replace("-"," ").title(),value=name not in disabled,key=edition+":"+name)
         if not enabled and name not in disabled:disabled.append(name)
         if enabled and name in disabled:disabled.remove(name)
-if st.button("Run fictional golden transactions",type="primary"):
+def _clear_edition_status():
+    st.session_state["edition_status"]=""
+if st.button("Run fictional golden transactions",type="primary",on_click=_clear_edition_status):
+    st.session_state["edition_status"]=""
     results={}; grades={}
     with st.spinner("Running registered adapters and independent grading…"):
         with tempfile.TemporaryDirectory() as root:
@@ -45,11 +55,19 @@ if st.button("Run fictional golden transactions",type="primary"):
     st.session_state["results"]=results;st.session_state["grades"]=grades
 results=st.session_state["results"]
 if results:
+    evaluated=sum(x["state"]=="review" for x in results.values())
+    blocked=sum(x["state"]=="blocked" for x in results.values())
+    other=sum(x["state"] not in ("review","blocked") for x in results.values())
+    status_message=f"Run complete for {edition} edition: {evaluated} evaluated drafts, {blocked} blocked adapters, {other} other outcomes."
+    if other==0 and evaluated>0:
+        st.success(status_message)
+    else:
+        st.info(status_message)
     st.caption("Last run results. Toggle controls and rerun to demonstrate isolation.")
     a,b,c=st.columns(3)
-    a.metric("Evaluated drafts",sum(x["state"]=="review" for x in results.values()))
-    b.metric("Blocked adapters",sum(x["state"]=="blocked" for x in results.values()))
-    c.metric("Other outcomes",sum(x["state"] not in ("review","blocked") for x in results.values()))
+    a.metric("Evaluated drafts",evaluated)
+    b.metric("Blocked adapters",blocked)
+    c.metric("Other outcomes",other)
     personal,business=st.tabs(["Personal","Business"])
     for domain,tab in [("personal",personal),("business",business)]:
         with tab:
