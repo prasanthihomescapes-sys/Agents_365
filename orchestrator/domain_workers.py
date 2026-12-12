@@ -35,12 +35,22 @@ def operations(p):
                           "cost_minor":x["actual_cost_minor"]-x["planned_cost_minor"]}
                          for x in sorted(p["projects"],key=lambda x:x["id"])],"currency":p["currency"]}
 
+_MEETING_GRAPH=None
+
+def _get_meeting_graph():
+    global _MEETING_GRAPH
+    if _MEETING_GRAPH is None:
+        from pathlib import Path
+        import sys
+        meeting_dir=str(Path(__file__).resolve().parents[1]/"meeting-to-action")
+        if meeting_dir not in sys.path:
+            sys.path.insert(0,meeting_dir)
+        from agent import build_graph
+        _MEETING_GRAPH=build_graph()
+    return _MEETING_GRAPH
+
 def executive(p):
-    from pathlib import Path
-    import sys
-    sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"meeting-to-action"))
-    from agent import build_graph
-    m=build_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"model":p.get("model","qwen2.5:3b"),"attempts":0,"issues":[]})
+    m=_get_meeting_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"model":p.get("model","qwen2.5:3b"),"attempts":0,"issues":[]})
     records=ledger({"items":m["accepted"]})["records"]
     flags=risk({"records":records,"as_of":p["as_of"]})["flags"]
     drafts=followup({"records":records})["drafts"]
