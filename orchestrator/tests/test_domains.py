@@ -50,3 +50,39 @@ class DomainTests(unittest.TestCase):
             c=Client(root,"p","personal")
             try:self.assertEqual(set(c.domains),{"personal"})
             finally:c.close()
+    def test_executive_meeting_optional_model_validation(self):
+        d,k,base,_=CASES["executive-operations"]
+        # Omitted model continues to work across editions that include executive-operations.
+        t_default=self.c.publish(d,"fixture","exec-omitted",k,base)
+        o=self.c.domains[d]
+        self.assertEqual(o.run_one(),t_default)
+        self.assertEqual(o.get(t_default)["status"],"review")
+        # Valid bounded model values are accepted and execute cleanly.
+        valid_models=["qwen2.5:3b","llama3.1:8b","a","m"*100,"registry.example.com/org/model-v1_0:latest"]
+        for i,model in enumerate(valid_models):
+            with self.subTest(valid_model=model):
+                t=self.c.publish(d,"fixture",f"exec-valid-{i}",k,{**base,"model":model})
+                self.assertEqual(o.run_one(),t)
+                self.assertEqual(o.get(t)["status"],"review")
+        # Reusing an occurrence ID with a different model raises ValueError.
+        with self.assertRaises(ValueError):
+            self.c.publish(d,"fixture","exec-valid-0",k,{**base,"model":"llama3.1:8b"})
+        # Invalid model values (empty, >100 chars, non-string, unsafe/whitespace/bad prefix) are rejected.
+        invalid_models=["","a"*101,None,123,True,["qwen2.5:3b"],"qwen 2.5","qwen;rm -rf /","-qwen",".qwen","/qwen","qwen\t2.5"]
+        for i,model in enumerate(invalid_models):
+            with self.subTest(invalid_model=model):
+                with self.assertRaises(ValueError):
+                    self.c.publish(d,"fixture",f"exec-invalid-{i}",k,{**base,"model":model})
+        # Closed schema still rejects unknown properties.
+        with self.assertRaises(ValueError):
+            self.c.publish(d,"fixture","exec-unknown",k,{**base,"model":"qwen2.5:3b","extra":"unexpected"})
+        with self.assertRaises(ValueError):
+            self.c.publish(d,"fixture","exec-unknown-no-model",k,{**base,"extra":"unexpected"})
+        # Works across executive and business editions as well.
+        for edition in ("executive","business"):
+            with self.subTest(edition=edition),tempfile.TemporaryDirectory() as root:
+                c=Client(root,edition,edition)
+                try:
+                    t=c.publish(d,"fixture","exec-edition",k,{**base,"model":"qwen2.5:3b"})
+                    self.assertIsInstance(t,int)
+                finally:c.close()
