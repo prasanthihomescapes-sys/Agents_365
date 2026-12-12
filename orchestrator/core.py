@@ -1,8 +1,7 @@
-"""Standalone per-client orchestration runtime; trusted handlers only."""
+"""Standalone per-domain orchestration runtime with encrypted storage and signed principals."""
 import hashlib
 import json
 import os
-import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
@@ -10,7 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 from jsonschema import validate
+from sqlcipher3 import dbapi2 as sqlcipher
 
+from auth import (
+    AuthError,
+    DomainVerifier,
+    Principal,
+    SCOPE_ADAPTER_CONTROL,
+    SCOPE_MEMORY,
+    SCOPE_PROMOTE,
+    SCOPE_REVIEW,
+    SCOPE_REVOKE,
+    VALID_DOMAINS,
+    normalize_db_key,
+)
 from evals.gates import ExecutionGate, grade
 from gateway import ProcessAdapter, AdapterStopped
 
@@ -76,18 +88,33 @@ class Registry:
         return candidates
 
 class Orchestrator:
-    def __init__(self, db, client, registry, planner=None):
+    def __init__(self, db, client, registry, planner=None, *, domain, verifier, db_key):
         if not client or not client.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Client ID must be alphanumeric with optional - or _")
-        self.client, self.registry, self.planner = client, registry, planner
+        if domain not in VALID_DOMAINS:
+            raise ValueError(f"Valid domain ('personal' or 'business') required; got {domain!r}")
+        if not isinstance(verifier, DomainVerifier):
+            raise AuthError("DomainVerifier required")
+        if verifier.domain != domain or verifier.client != client:
+            raise AuthError("DomainVerifier client/domain mismatch")
+        key_hex = normalize_db_key(db_key)
+        self.client, self.domain, self.registry, self.planner = client, domain, registry, planner
+        self.verifier = verifier
+        self.identity_label = f"{client}-{domain}"
         path = Path(db)
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
-        self.db = sqlite3.connect(path, timeout=10, isolation_level=None)
+        self.db = sqlcipher.connect(path, timeout=10, isolation_level=None)
         os.chmod(path, 0o600)
-        self.db.row_factory = sqlite3.Row
+        self.db.row_factory = sqlcipher.Row
+        try:
+            self.db.execute(f"PRAGMA key = \"x'{key_hex}'\"")
+            self.db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except Exception as exc:
+            self.db.close()
+            raise AuthError("Unable to decrypt domain database with provided key") from exc
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript("""
@@ -101,7 +128,7 @@ class Orchestrator:
         );
         CREATE TABLE IF NOT EXISTS adapter_controls (
           agent TEXT PRIMARY KEY, enabled INTEGER NOT NULL, generation INTEGER NOT NULL,
-          reason TEXT NOT NULL, changed REAL NOT NULL
+          principal TEXT NOT NULL, reason TEXT NOT NULL, changed REAL NOT NULL
         );
         CREATE TABLE IF NOT EXISTS submissions (
           idem TEXT PRIMARY KEY, input_hash TEXT NOT NULL, task_id INTEGER NOT NULL REFERENCES tasks(id)
@@ -139,9 +166,12 @@ class Orchestrator:
         );
         """)
         with self.tx():
-            self.db.execute("INSERT OR IGNORE INTO identity VALUES (1,?)", (client,))
-            if self.db.execute("SELECT client FROM identity WHERE slot=1").fetchone()[0] != client:
-                raise ValueError("Database belongs to a different client")
+            self.db.execute("INSERT OR IGNORE INTO identity VALUES (1,?)", (self.identity_label,))
+            if self.db.execute("SELECT client FROM identity WHERE slot=1").fetchone()[0] != self.identity_label:
+                raise ValueError("Database belongs to a different client or domain")
+
+    def _require_principal(self, principal, scope):
+        return self.verifier.verify_principal(principal, required_scope=scope)
 
     @contextmanager
     def tx(self):
@@ -202,17 +232,28 @@ class Orchestrator:
         row=self.db.execute("SELECT enabled,generation FROM adapter_controls WHERE agent=?",(agent,)).fetchone()
         return (bool(row["enabled"]),row["generation"]) if row else (True,0)
 
-    def set_adapter(self,agent,enabled,owner,reason):
-        if agent not in self.registry.entries or type(enabled) is not bool or not owner or not reason:
-            raise ValueError("Known agent, owner and reason required")
+    def set_adapter(self, agent, enabled, principal, reason):
+        verified = self._require_principal(principal, SCOPE_ADAPTER_CONTROL)
+        if agent not in self.registry.entries or type(enabled) is not bool or not reason:
+            raise ValueError("Known agent, verified principal and reason required")
         with self.tx():
-            _,generation=self.adapter_generation(agent)
-            self.db.execute("INSERT OR REPLACE INTO adapter_controls VALUES (?,?,?,?,?)",
-                            (agent,int(enabled),generation+1,reason,time.time()))
-            self.event("adapter_control",agent_identity=f"{self.client}/{agent}",enabled=enabled,generation=generation+1,owner=owner,reason=reason)
+            _, generation = self.adapter_generation(agent)
+            self.db.execute(
+                "INSERT OR REPLACE INTO adapter_controls VALUES (?,?,?,?,?,?)",
+                (agent, int(enabled), generation + 1, verified.id, reason, time.time()),
+            )
+            self.event(
+                "adapter_control",
+                agent_identity=f"{self.identity_label}/{agent}",
+                enabled=enabled,
+                generation=generation + 1,
+                principal=verified.id,
+                owner=verified.id,
+                reason=reason,
+            )
             if not enabled:
-                for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'",(agent,)).fetchall():
-                    self._revoke(row["id"],"adapter_disabled")
+                for row in self.db.execute("SELECT id FROM rules WHERE agent=? AND status='active'", (agent,)).fetchall():
+                    self._revoke(row["id"], "adapter_disabled")
 
     def adapter_status(self):
         return [{"agent":a,"enabled":self.adapter_generation(a)[0],"generation":self.adapter_generation(a)[1]} for a in sorted(self.registry.entries)]
@@ -255,7 +296,7 @@ class Orchestrator:
             # All managed invocations pass through this boundary.
             payload=json.loads(task["payload"])
             validate(payload,contract.input_schema)
-            identity=f"{self.client}/{agent}"
+            identity=f"{self.identity_label}/{agent}"
             enabled,generation=self.adapter_generation(agent)
             if not enabled: raise AdapterStopped("disabled")
             plan={"task":task["id"],"attempt":task["attempts"],"agent_identity":identity,
@@ -324,20 +365,21 @@ class Orchestrator:
         row=self.db.execute("SELECT plan FROM attempt_plans WHERE task_id=? AND attempt=?",(task["id"],task["attempts"])).fetchone()
         return bool(row and task["agent"] in self.registry.entries and self.adapter_generation(task["agent"])==(True,json.loads(row[0]).get("adapter_generation")))
 
-    def review(self, task_id, accepted, reviewer):
-        if not reviewer or type(accepted) is not bool:
+    def review(self, task_id, accepted, principal):
+        verified = self._require_principal(principal, SCOPE_REVIEW)
+        if type(accepted) is not bool:
             raise ValueError("Owner review required")
         with self.tx():
-            t=self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-            if not t or t["status"]!="review":
+            t = self.db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not t or t["status"] != "review":
                 raise ValueError("Task is not awaiting review")
             if accepted and not self.output_current(t):
                 raise ValueError("Agent quarantined or stale generation; output cannot be accepted")
-            self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)",(task_id,int(accepted),reviewer,time.time()))
-            self.db.execute("UPDATE tasks SET status=? WHERE id=?",("succeeded" if accepted else "rejected",task_id))
-            self.event("reviewed",task=task_id,accepted=accepted,reviewer=reviewer)
+            self.db.execute("INSERT INTO reviews VALUES (?,?,?,?)", (task_id, int(accepted), verified.id, time.time()))
+            self.db.execute("UPDATE tasks SET status=? WHERE id=?", ("succeeded" if accepted else "rejected", task_id))
+            self.event("reviewed", task=task_id, accepted=accepted, principal=verified.id, reviewer=verified.id)
             if t["rule_id"] and not accepted:
-                self._revoke(t["rule_id"],"owner_rejected")
+                self._revoke(t["rule_id"], "owner_rejected")
 
     def _observations(self,key,cutoff=0,upper=None):
         sql="""SELECT t.id,t.agent,t.input_hash,t.status,t.mode,r.accepted FROM tasks t
@@ -369,41 +411,45 @@ class Orchestrator:
             self.event("rule_proposed",rule=cur.lastrowid,agent=t["agent"])
             return cur.lastrowid
 
-    def promote(self, rule_id, approver):
-        if not approver:
-            raise ValueError("Owner approval required")
+    def promote(self, rule_id, principal):
+        verified = self._require_principal(principal, SCOPE_PROMOTE)
         with self.tx():
-            rule=self.db.execute("SELECT * FROM rules WHERE id=? AND status='candidate'",(rule_id,)).fetchone()
+            rule = self.db.execute("SELECT * FROM rules WHERE id=? AND status='candidate'", (rule_id,)).fetchone()
             if not rule:
                 raise ValueError("Candidate not found")
-            training=self._observations(rule["route_key"],upper=rule["cutoff"])
-            holdout=self._observations(rule["route_key"],cutoff=rule["cutoff"])
-            if (not self._evidence(training,rule["agent"],TRAIN_COUNT) or
-                not self._evidence(holdout,rule["agent"],HOLDOUT_COUNT) or
+            training = self._observations(rule["route_key"], upper=rule["cutoff"])
+            holdout = self._observations(rule["route_key"], cutoff=rule["cutoff"])
+            if (not self._evidence(training, rule["agent"], TRAIN_COUNT) or
+                not self._evidence(holdout, rule["agent"], HOLDOUT_COUNT) or
                 {r["input_hash"] for r in training} & {r["input_hash"] for r in holdout}):
                 raise ValueError("Independent holdout gate not satisfied")
-            self.db.execute("UPDATE rules SET status='active',approved_by=? WHERE id=?",(approver,rule_id))
-            self.event("rule_promoted",rule=rule_id,approver=approver)
+            self.db.execute("UPDATE rules SET status='active',approved_by=? WHERE id=?", (verified.id, rule_id))
+            self.event("rule_promoted", rule=rule_id, principal=verified.id, approver=verified.id)
 
-    def _revoke(self,rule_id,reason):
-        self.db.execute("UPDATE rules SET status='revoked' WHERE id=? AND status='active'",(rule_id,))
-        self.event("rule_revoked",rule=rule_id,reason=reason)
+    def _revoke(self, rule_id, reason, principal_id=None):
+        self.db.execute("UPDATE rules SET status='revoked' WHERE id=? AND status='active'", (rule_id,))
+        details = {"rule": rule_id, "reason": reason}
+        if principal_id is not None:
+            details["principal"] = principal_id
+        self.event("rule_revoked", **details)
 
-    def revoke(self,rule_id,owner):
-        if not owner:
-            raise ValueError("Owner required")
+    def revoke(self, rule_id, principal):
+        verified = self._require_principal(principal, SCOPE_REVOKE)
         with self.tx():
-            self._revoke(rule_id,"owner:"+owner)
+            self._revoke(rule_id, "owner:" + verified.id, principal_id=verified.id)
 
-    def remember(self,namespace,key,value,owner,ttl_seconds=86400):
-        if not namespace or not key or not owner or not 0 < ttl_seconds <= 30*86400:
-            raise ValueError("Explicit owner, namespace and bounded TTL required")
+    def remember(self, namespace, key, value, principal, ttl_seconds=86400):
+        verified = self._require_principal(principal, SCOPE_MEMORY)
+        if not namespace or not key or not 0 < ttl_seconds <= 30 * 86400:
+            raise ValueError("Explicit principal, namespace and bounded TTL required")
         if len(encode(value)) > 4096:
             raise ValueError("Memory record too large")
         with self.tx():
-            self.db.execute("INSERT OR REPLACE INTO memory VALUES (?,?,?,?,?)",
-                            (namespace,key,encode(value),owner,time.time()+ttl_seconds))
-            self.event("memory_written",namespace=namespace,key=key,owner=owner)
+            self.db.execute(
+                "INSERT OR REPLACE INTO memory VALUES (?,?,?,?,?)",
+                (namespace, key, encode(value), verified.id, time.time() + ttl_seconds),
+            )
+            self.event("memory_written", namespace=namespace, key=key, principal=verified.id, owner=verified.id)
 
     def recall(self,namespace,key):
         row=self.db.execute("SELECT value FROM memory WHERE namespace=? AND key=? AND expires>?",

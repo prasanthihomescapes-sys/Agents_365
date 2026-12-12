@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+
+from auth import DomainVerifier, generate_db_key, generate_domain_keypair
 from core import Contract, Registry, Orchestrator
 from evals.gates import ExecutionGate, PlanViolation, grade
 from evals.meeting import GOLDEN_TRANSCRIPT, GOLDEN_ITEMS, FIELDS, evaluate
@@ -21,7 +23,9 @@ class GovernanceTests(unittest.TestCase):
                 calls.append(o.db.execute("SELECT count(*) FROM attempt_plans").fetchone()[0])
                 return {"value":0 if len(calls)==1 else p["value"]}
             reg.register(Contract("test","1",("test",),SCHEMA,SCHEMA,"1","exact"),handler,lambda p,out:{"passed":p==out})
-            o=Orchestrator(Path(d)/"state.db","client",reg)
+            _,pub,_,_=generate_domain_keypair("k1")
+            verifier=DomainVerifier("client","personal",{"k1":pub})
+            o=Orchestrator(Path(d)/"state.db","client",reg,domain="personal",verifier=verifier,db_key=generate_db_key())
             try:
                 t=o.submit("test",{"value":42},"first")
                 self.assertEqual(t,o.submit("test",{"value":42},"duplicate"))

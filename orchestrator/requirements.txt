@@ -1,2 +1,4 @@
 -r ../meeting-to-action/requirements.txt
 jsonschema>=4.23,<5
+cryptography>=42,<52
+sqlcipher3-binary>=0.5.4,<1

@@ -123,17 +123,20 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `meeting-to-action/tests/test_agent.py` | Graph and evidence tests |
 | `meeting-to-action/tests/test_chain.py` | LCEL and retry tests |
 | `orchestrator/README.md` | Runtime setup and limitations |
-| `orchestrator/Dockerfile` | DIY container packaging |
-| `orchestrator/requirements.txt` | Runtime dependencies |
-| `orchestrator/core.py` | Registry, queue, state, plans, grades, controls, memory and experimental rule lifecycle |
-| `orchestrator/gateway.py` | Subprocess invocation and termination |
+| `orchestrator/Dockerfile` | Multi-target container packaging (`worker` UID 10003, `personal` UID 10001, `business` UID 10002) |
+| `orchestrator/docker-compose.yml` | Per-domain container deployment with separate volumes and read-only secret mounts |
+| `orchestrator/requirements.txt` | Runtime dependencies (including Ed25519 cryptography and SQLCipher) |
+| `orchestrator/auth.py` | Domain-scoped Ed25519 capability tokens, verified `Principal`, protected credential loaders |
+| `orchestrator/core.py` | Single-domain encrypted SQLCipher store, verified-principal governance, plans, grades, controls, memory |
+| `orchestrator/gateway.py` | Ephemeral OCI worker container adapter with kill switch, timeout, and 1 MB output cap |
+| `orchestrator/worker_launcher.py` | Narrow non-privileged OCI worker launcher and Unix-socket boundary |
 | `orchestrator/worker_entry.py` | Fixed worker dispatch |
 | `orchestrator/domain_workers.py` | Six outcome agents |
 | `orchestrator/workers.py` | Deterministic executive internal stages |
 | `orchestrator/domain_contracts.py` | Schemas, domain/edition registry |
 | `orchestrator/adapters.py` | Shared schemas and legacy registry |
-| `orchestrator/signal_bus.py` | Persistent ingress, occurrence identity and recovery |
-| `orchestrator/client_cli.py` | Managed owner-local CLI |
+| `orchestrator/signal_bus.py` | Single-domain persistent ingress with signed capability tokens and replay-safe routing |
+| `orchestrator/client_cli.py` | Single-domain authenticated CLI loading signed tokens from protected files or sockets |
 | `orchestrator/cli.py` | Legacy CLI |
 | `orchestrator/workflow.py` | Legacy owner-driven staged workflow |
 | `orchestrator/dashboard.py` | Unified fictional demo |
@@ -147,6 +150,7 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `orchestrator/tests/test_governance.py` | Pre-hoc plan and grade tests |
 | `orchestrator/tests/test_cohesion.py` | Legacy workflow isolation tests |
 | `orchestrator/tests/test_domains.py` | Six-agent golden, scope and kill-switch tests |
+| `orchestrator/tests/test_security_isolation.py` | Negative auth, SQLCipher encryption, narrow launcher, and OCI container isolation tests |
 | `docs/HLD.md` | High-level design |
 | `docs/PRODUCT.md` | Product scope |
 | `docs/RUNBOOK.md` | Operations and rollback |
