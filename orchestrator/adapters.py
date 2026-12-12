@@ -17,6 +17,7 @@ def obj(props):
     return {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
 def arr(schema): return {"type":"array","items":schema,"maxItems":1000}
 S={"type":"string","maxLength":24000}
+DATE={"type":"string","minLength":10,"maxLength":10,"pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
 ITEM=obj({k:S for k in ("kind","text","owner","deadline","evidence")})
 RECORD=obj({k:S for k in ("id","task","owner","deadline","evidence")})
 FLAG=obj({"id":S,"code":{"enum":["missing_owner","missing_deadline","overdue","deadline_requires_resolution"]}})
@@ -30,7 +31,7 @@ def registry():
     reg.register(Contract("meeting-to-action","0.3",("meeting.minutes",),INPUT,OUTPUT,RUBRIC_VERSION,"owner_acceptance_of_accurate_draft",max_seconds=250),ProcessAdapter("meeting-to-action",240),evaluate)
     specs=[
         ("commitment-ledger","commitments.normalize",obj({"items":arr(ITEM)}),obj({"records":RECORDS})),
-        ("risk-deadline","commitments.risk",obj({"records":RECORDS,"as_of":{"type":"string","pattern":r"^\d{4}-\d{2}-\d{2}$"}}),obj({"flags":FLAGS})),
+        ("risk-deadline","commitments.risk",obj({"records":RECORDS,"as_of":DATE}),obj({"flags":FLAGS})),
         ("followup-drafting","followup.draft",obj({"records":RECORDS}),obj({"drafts":DRAFTS})),
         ("executive-briefing","briefing.draft",obj({"records":RECORDS,"flags":FLAGS,"drafts":DRAFTS,"unavailable":arr(S)}),obj({"commitments":{"type":"integer","minimum":0},"risk_flags":{"type":"integer","minimum":0},"drafts":{"type":"integer","minimum":0},"commitment_ids":arr(S),"unavailable":arr(S),"status":{"const":"draft"}})),
     ]
