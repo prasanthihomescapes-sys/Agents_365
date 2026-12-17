@@ -1,6 +1,6 @@
 # Maya engineering operating runbook
 
-**Status:** Proposed, not deployed or authorized for autonomous writes to protected branches.
+**Status:** Proposed; read-only evidence-gate candidate only, not deployed or authorized for autonomous writes to protected branches.
 **Scope:** Agents_365 Engineering Studio only. Coding, testing, review and release preparation; no unrelated personal/business tasks.
 
 ## Control plane and authority
@@ -50,3 +50,22 @@ The following GitHub documentation informs this proposed policy (reviewed 2026-1
 - [Repository custom instructions](https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/add-custom-instructions/add-repository-instructions)
 - [Protected branches and required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
 - [Required-check troubleshooting and exact revisions](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+
+## Increment 1 — read-only GitHub head-check gate (2026-12-17)
+
+Change scope: `orchestrator/studio_github_gate.py`, its isolated tests, and this runbook only. Base for implementation: `ebb5dc534f0abd4622a983ffd35f5ea2b2a8e8cb`. Existing local builders, queue/polling code, CI workflows and permissions unchanged. Rollback: leave this draft unmerged or revert its commit through review.
+
+Verified main ruleset [28279666](https://github.com/prasanthihomescapes-sys/Agents_365/rules/28279666) is active for `refs/heads/main`: independent approval, stale approval dismissal, latest-push approval, resolved conversations, strict required checks from GitHub Actions app 15368, no force pushes/deletion and no bypass actors. This is an observed configuration, not a perpetual guarantee; it does not apply to the Studio branch.
+
+The new gate consumes exact PR/head/base/target pins from an approved plan. It performs bounded GET-only reads, refuses stale or mismatched revisions and untrusted check sources, checks base ancestry, and distinguishes unknown, pending, non-green and green head-check observations. Invoke in an authorized runtime (provide a scoped read-only GitHub token via environment if needed; never commit a token):
+
+```sh
+python orchestrator/studio_github_gate.py --pr 41 \
+  --head 90e3430bdd73bd82c2b8807242e9cdca3b189805 \
+  --base 44c24fe00322e1df07317d1905e85b4b8c4c5afd \
+  --target feature/engineering-studio-self-build
+```
+
+These are historical example pins; obtain current approved pins before running. A green receipt recommends requesting independent review only. It **does not** establish successful test-merge CI, job-level test counts or secure workflow provenance, approve review/merge, write to GitHub, or advance a deployed runtime. The scheduler must subsequently consume the next-action receipt with persistent leases and bounded retries; no such wiring is included in this increment.
+
+Local acceptance: 19 standard-library unit tests passed and both Python files compiled. A replay of independently fetched GitHub PR #41 metadata, base comparison and check runs (150473260590, 150472084894, 150473260672, 150472084719) with a second unchanged PR read returned `HEAD_CHECKS_GREEN` and `request_independent_review`, with all authorization flags false. This is a live-data replay, not a live runtime network or installation test. Exact-head repository CI for this implementation still requires verification.
