@@ -2,7 +2,9 @@ import copy
 import unittest
 
 from core import fingerprint
-from studio_eval_gate import EvalBlocked, GATES, METRICS, MODE, VERSION, grade, learning_gate
+from studio_eval_gate import (
+    COHORT_MODE, EvalBlocked, GATES, METRICS, MODE, VERSION, cohort_grade, grade, learning_gate,
+)
 
 
 class ProspectiveEvalTests(unittest.TestCase):
@@ -154,6 +156,66 @@ class ProspectiveEvalTests(unittest.TestCase):
         inquiry = self.approval("investigate", pin)
         with self.assertRaisesRegex(EvalBlocked, "evaluation_not_qualified"):
             learning_gate(evidence, pin, inquiry, fingerprint(inquiry), stage="investigate", now=20)
+
+
+class FrozenCohortEvalTests(unittest.TestCase):
+    def setUp(self):
+        self.holdout = [str(i) * 64 for i in range(1, 4)]
+        self.feedback = [str(i) * 64 for i in range(4, 9)]
+        self.baseline_id, self.candidate_id = "a" * 64, "b" * 64
+        self.plan = {
+            "version": VERSION, "mode": COHORT_MODE, "subject_sha256": self.candidate_id,
+            "grader_sha256": "d" * 64, "baseline_sha256": self.baseline_id,
+            "weights": dict(zip(METRICS, (50, 30, 20))), "targets": dict.fromkeys(METRICS, 100),
+            "max_plan_drift": 0, "max_case_regression": 0, "min_weighted_gain": 0,
+            "feedback_ids": self.feedback, "holdout_ids": self.holdout, "proposal_watermark": 8,
+            "frozen_at": 10, "expires_at": 100,
+        }
+        self.pin = fingerprint(self.plan)
+        self.base = self.report("baseline", self.baseline_id, 100, 12)
+        self.candidate = self.report("candidate", self.candidate_id, 100, 14)
+
+    def report(self, side, artifact, score, observed_at):
+        return {"version": VERSION, "mode": COHORT_MODE, "side": side, "protocol_sha256": self.pin,
+                "subject_sha256": self.plan["subject_sha256"], "artifact_sha256": artifact,
+                "grader_sha256": self.plan["grader_sha256"], "observed_at": observed_at, "cases": [
+                    {"id": case, "metrics": dict.fromkeys(METRICS, score), "gates": dict.fromkeys(GATES, True),
+                     "submitted_at": 9}
+                    for case in self.holdout]}
+
+    def assess(self, **params):
+        defaults = {"plan": self.plan, "plan_pin": self.pin, "baseline": self.base,
+                    "baseline_pin": fingerprint(self.base), "candidate": self.candidate,
+                    "candidate_pin": fingerprint(self.candidate), "expected_candidate_sha256": self.candidate_id,
+                    "now": 20}
+        return cohort_grade(**{**defaults, **params})
+
+    def test_equal_holdout_scores_qualify_without_gain(self):
+        result = self.assess()
+        self.assertEqual(result["status"], "qualified_evidence_only")
+        self.assertEqual(result["mode"], COHORT_MODE)
+        self.assertFalse(result["promotion_performed"])
+
+    def test_prewatermark_holdout_is_rejected(self):
+        self.candidate["cases"][0]["submitted_at"] = 8
+        with self.assertRaisesRegex(EvalBlocked, "holdout_not_prospective"):
+            self.assess()
+
+    def test_cohort_learning_gate_requires_separate_promotion_approval(self):
+        evidence = self.assess()
+        pin = fingerprint(evidence)
+        inquiry = {"version": VERSION, "mode": COHORT_MODE, "stage": "investigate",
+                   "evaluation_sha256": pin, "proposal_sha256": None, "investigation_pin": None,
+                   "approved_at": 16, "expires_at": 40}
+        first = fingerprint(inquiry)
+        self.assertEqual(learning_gate(evidence, pin, inquiry, first, stage="investigate", now=20)["status"],
+                         "cohort_gate_passed")
+        promotion = {**inquiry, "stage": "promote", "proposal_sha256": self.candidate_id,
+                     "investigation_pin": first, "approved_at": 17}
+        output = learning_gate(evidence, pin, inquiry, first, stage="promote", now=20, promotion=promotion,
+                               promotion_pin=fingerprint(promotion), proposal_sha256=self.candidate_id)
+        self.assertEqual(output["status"], "cohort_gate_passed")
+        self.assertFalse(output["promotion_performed"])
 
 
 if __name__ == "__main__":

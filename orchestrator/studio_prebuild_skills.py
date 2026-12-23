@@ -6,6 +6,7 @@ from core import fingerprint
 from studio_builder_context import sources
 from studio_builder_handoff import bounded_git, prepare_builder
 from studio_packet_verify import is_digest
+from studio_skill_registry import active_skill
 from studio_work_order import packet_proof
 
 SKILLS = {
@@ -99,6 +100,8 @@ def coordinate(ready, packet, dispatch, *, langgraph):
         skill, tool = SKILLS[role]
         if role == "build" and ready.get("fresh_authoring"):
             skill, tool = ready["builder_skill"], ready["builder_tool"]
+        else:
+            skill = active_skill(skill)
         trace.append({"role": role, "skill": skill, "tool": tool, "output_sha256": output_pin or fingerprint(artifact)})
         artifacts[role] = artifact
 

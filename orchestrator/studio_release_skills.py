@@ -6,6 +6,7 @@ from studio_candidate_skills import candidate_quality
 from studio_packet_verify import is_digest
 from studio_team_qa import QA_SKILL, ready_for_qa
 from studio_verification_runner import snapshot_digest, snapshot_entries
+from studio_skill_registry import active_skill
 from studio_work_order import check
 
 SKILLS = {"operations": "reliability.reconcile-builder-and-qa@1",
@@ -73,7 +74,7 @@ def review_handoff(record, packet, replay, capsule, digest, result, run_id, *, l
                     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
                         clean = False
                     outcome = "ready_for_human_review" if clean else "candidate_checks_missing_or_failed"
-        steps[role] = {"skill": SKILLS[role], "outcome": outcome}
+        steps[role] = {"skill": active_skill(SKILLS[role]), "outcome": outcome}
         return True  # Even a blocked Reliability result must reach Release for explicit disposition.
 
     if langgraph is True:
