@@ -40,7 +40,11 @@ def executive(p):
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"meeting-to-action"))
     from agent import build_graph
-    m=build_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"model":p.get("model","qwen2.5:3b"),"attempts":0,"issues":[]})
+    from local_model import require_local_model
+    model=p.get("model","qwen2.5:3b")
+    if not p["demo"]:
+        model=require_local_model(model)
+    m=build_graph().invoke({"transcript":p["transcript"],"demo":p["demo"],"model":model,"attempts":0,"issues":[]})
     records=ledger({"items":m["accepted"]})["records"]
     flags=risk({"records":records,"as_of":p["as_of"]})["flags"]
     drafts=followup({"records":records})["drafts"]

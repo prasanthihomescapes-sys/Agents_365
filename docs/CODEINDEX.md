@@ -106,7 +106,12 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | Path | Purpose |
 |---|---|
 | `README.md` | Product entry and navigation |
-| `LICENSE` | Repository license |
+| `LICENSE` | Adopted Prasyn Technologies proprietary license |
+| `NOTICE` | Provenance and stewardship notice |
+| `CONTRIBUTING.md` | Contribution terms under the adopted license |
+| `LICENSES/CC0-1.0.txt` | Archived historical CC0 1.0 Universal text |
+| `docs/IP_GOVERNANCE.md` | License adoption and IP governance record |
+| `docs/PUBLIC_RELEASE_BASELINE.md` | Observed public branch revisions before the license change |
 | `.gitignore` | Exclude local artifacts |
 | `requirements.txt` | Root dependency entry |
 | `streamlit_app.py` | Public dashboard entry |
@@ -116,6 +121,7 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `meeting-to-action/README.md` | Legacy local setup |
 | `meeting-to-action/agent.py` | LangGraph graph and validation |
 | `meeting-to-action/chain.py` | LangChain LCEL and local transport |
+| `meeting-to-action/local_model.py` | Local-only Ollama model tag guard |
 | `meeting-to-action/app.py` | Legacy private local UI |
 | `meeting-to-action/public_demo.py` | Legacy fixture UI |
 | `meeting-to-action/requirements.txt` | Framework dependencies |
@@ -144,6 +150,12 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `orchestrator/evals/meeting.py` | Meeting golden and rubric |
 | `orchestrator/evals/workers.py` | Internal worker rubrics |
 | `orchestrator/tests/test_core.py` | Queue, state, rule and memory tests |
+| `orchestrator/tests/test_learning_evidence.py` | Frozen cohort and prospective holdout tests |
+| `orchestrator/studio_skill_registry.py` | Versioned Studio skills, two-step promotion and rollback |
+| `orchestrator/dogfood_runner.py` | Read-only 15-role Studio and Ollama polling runner |
+| `orchestrator/local_model.py` | Shared local-only Ollama model guard |
+| `orchestrator/repo_signals.py` | Read-only repository intake and domain signals |
+| `orchestrator/review_bundle.py` | Local dogfood review bundle writer |
 | `orchestrator/tests/test_governance.py` | Pre-hoc plan and grade tests |
 | `orchestrator/tests/test_cohesion.py` | Legacy workflow isolation tests |
 | `orchestrator/tests/test_domains.py` | Six-agent golden, scope and kill-switch tests |

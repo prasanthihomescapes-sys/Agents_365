@@ -1,5 +1,6 @@
 import streamlit as st
 from agent import SAMPLE, build_graph
+from local_model import require_local_model
 st.set_page_config(page_title='Meeting-to-Action',page_icon='📋')
 st.title('Meeting-to-Action')
 st.caption('Local-first · Evidence-grounded · Draft only')
@@ -10,6 +11,8 @@ st.caption('Only process transcripts you are authorized to use. No email or cale
 if st.button('Generate drafts',type='primary'):
     try:
         with st.spinner('Extracting and validating…'):
+            if not demo:
+                model=require_local_model(model)
             st.session_state['result']=build_graph().invoke({'transcript':text,'model':model,'demo':demo,'attempts':0,'issues':[]})
     except Exception as e:
         st.session_state.pop('result',None); st.error(str(e))

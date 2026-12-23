@@ -5,7 +5,7 @@ from datetime import date
 def advance(o, meeting_id, as_of):
     if date.fromisoformat(as_of).isoformat()!=as_of: raise ValueError("Use ISO date")
     def accepted(t):
-        return t and t["status"]=="succeeded" and o.adapter_generation(t["agent"])[0]
+        return bool(t and t["status"]=="succeeded" and o.output_current(t))
     def submit(kind,payload,stage):
         return o.submit(kind,payload,f"workflow:{meeting_id}:{as_of}:{stage}")
     def result(t): return json.loads(t["output"])

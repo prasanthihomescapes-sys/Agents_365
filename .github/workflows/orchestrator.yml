@@ -8,10 +8,12 @@ permissions:
 jobs:
   test:
     name: Agents365 release gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PYTHONDONTWRITEBYTECODE: "1"
+      STUDIO_BASE: docker.io/library/python@sha256:5f6832e5000620ac0f6262ae9f99c58315ed38f0c10d6898d6a69f3da72e2f02
+      STUDIO_BASE_ID: sha256:a1c404451f1f5d5a2068abcef4e09ee9778792df37830f8ef45a7f1e8dae86b1
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -31,6 +33,76 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Release validation
         run: RELEASE_EVIDENCE="$RUNNER_TEMP/agents365-release-evidence.json" python scripts/release_check.py
+      - name: Capture scoped harness execution evidence
+        env:
+          PYTHONPATH: orchestrator
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: python -m agent_harness.workflow_demo --source-commit "$(git rev-parse HEAD)" > "$RUNNER_TEMP/agents365-harness-proof.json"
+      - name: Verify Studio-built three-agent campaign package
+        env:
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: |
+          python scripts/studio_campaign_dogfood.py --output "$RUNNER_TEMP/studio-campaign-team.json" \
+            --bundle "$RUNNER_TEMP/studio-campaign-team.zip"
+      - name: Verify two-session Studio operator pilot
+        env:
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: |
+          python scripts/studio_operator_pilot.py --output "$RUNNER_TEMP/studio-operator-pilot.json" \
+            --bundle "$RUNNER_TEMP/studio-operator-pilot.zip"
+      - name: Isolated PostgreSQL rollback
+        run: |
+          set -o pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          python scripts/studio_postgres_rollback.py | tee "$RUNNER_TEMP/agents365-postgres-rehearsal.json"
+      - name: Fetch and check the pinned base and compatible wheelhouse
+        shell: bash
+        run: |
+          context="$RUNNER_TEMP/studio-offline-build"
+          mkdir -p "$context/wheels"
+          cp scripts/studio-ci/requirements.lock "$context/"
+          platform_args=()
+          for minor in $(seq 36 -1 5); do
+            platform_args+=(--platform "manylinux_2_${minor}_x86_64")
+          done
+          python -m pip download --disable-pip-version-check --index-url https://pypi.org/simple \
+            --only-binary=:all: --implementation cp --python-version 3.11 --abi cp311 \
+            "${platform_args[@]}" --require-hashes --dest "$context/wheels" -r "$context/requirements.lock"
+          docker --host unix:///var/run/docker.sock pull --platform linux/amd64 "$STUDIO_BASE"
+          actual="$(docker --host unix:///var/run/docker.sock image inspect --format '{{.Id}}' "$STUDIO_BASE")"
+          test "$actual" = "$STUDIO_BASE_ID"
+      - name: Build a dependency-only image offline
+        run: |
+          tag="local/agents365-studio-ci:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker --host unix:///var/run/docker.sock build --network=none --pull=false \
+            --build-arg STUDIO_BASE="$STUDIO_BASE" --tag "$tag" \
+            --file scripts/studio-ci/Dockerfile "$RUNNER_TEMP/studio-offline-build"
+          docker --host unix:///var/run/docker.sock image inspect --format '{{.Id}}' "$tag" > "$RUNNER_TEMP/studio-image-id.txt"
+      - name: Run the full suite on the scoped repository snapshot
+        run: |
+          python scripts/studio_docker_unit.py --image-id "$(cat "$RUNNER_TEMP/studio-image-id.txt")" \
+            --base-image "$STUDIO_BASE" --base-id "$STUDIO_BASE_ID" \
+            --output "$RUNNER_TEMP/studio-docker-unit.json"
+      - name: Verify all 15 Studio skills on one revised candidate
+        run: |
+          set -o pipefail
+          python scripts/studio_team_dogfood.py --image-id "$(cat "$RUNNER_TEMP/studio-image-id.txt")" \
+            --base-image "$STUDIO_BASE" --output "$RUNNER_TEMP/studio-team-dogfood.json" \
+            | tee "$RUNNER_TEMP/studio-team-dogfood.log"
+      - name: Verify Studio product delivery checkpoint
+        env:
+          PYTHONPATH: orchestrator
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/studio-team-dogfood.log"
+          python -m studio_product_delivery "$RUNNER_TEMP/studio-team-dogfood.json" \
+            --source-commit "$(git rev-parse HEAD)" \
+            --candidate-sha256 "$(awk '/^Candidate SHA-256: / {print $3}' "$log")" \
+            --report-sha256 "$(awk '/^Evidence file SHA-256: / {print $4}' "$log")" \
+            | tee "$RUNNER_TEMP/studio-product-delivery.json"
       - name: Dependency inventory
         if: always()
         run: python -m pip freeze > "${{ runner.temp }}/agents365-dependencies.txt"
@@ -42,4 +114,13 @@ jobs:
           path: |
             ${{ runner.temp }}/agents365-release-evidence.json
             ${{ runner.temp }}/agents365-dependencies.txt
+            ${{ runner.temp }}/agents365-harness-proof.json
+            ${{ runner.temp }}/studio-campaign-team.json
+            ${{ runner.temp }}/studio-campaign-team.zip
+            ${{ runner.temp }}/studio-operator-pilot.json
+            ${{ runner.temp }}/studio-operator-pilot.zip
+            ${{ runner.temp }}/agents365-postgres-rehearsal.json
+            ${{ runner.temp }}/studio-docker-unit.json
+            ${{ runner.temp }}/studio-team-dogfood.json
+            ${{ runner.temp }}/studio-product-delivery.json
           if-no-files-found: warn

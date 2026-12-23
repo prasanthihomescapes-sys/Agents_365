@@ -1,0 +1,12 @@
+diff --git a/studio_app.py b/studio_app.py
+--- a/studio_app.py
++++ b/studio_app.py
+@@ -265,6 +265,8 @@
+     if not path and not digest:
+         st.session_state.pop(key, None)
+         st.caption("No separate QA approval configured. Tests have not run.")
++        st.caption("Configure the approved QA capsule with AGENTS365_STUDIO_QA_CAPSULE "
++                   "and its reviewed digest with AGENTS365_STUDIO_QA_CAPSULE_SHA256.")
+         return
+     try:
+         capsule = load_capsule(path, digest) if path and digest else None

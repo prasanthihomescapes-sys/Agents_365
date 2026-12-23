@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from core import Orchestrator
 from adapters import registry,SAMPLE
+from local_model import require_local_model
 from workflow import advance
 
 def main():
@@ -34,7 +35,8 @@ def main():
     o=Orchestrator(a.db,a.client,reg)
     if a.command=="submit":
         if not a.demo and not a.file: p.error("--file or --demo is required")
-        out=o.submit("meeting.minutes",{"transcript":SAMPLE if a.demo else a.file.read_text(encoding="utf-8"),"demo":a.demo,"model":a.model},a.idempotency_key or uuid4().hex)
+        model=a.model if a.demo else require_local_model(a.model)
+        out=o.submit("meeting.minutes",{"transcript":SAMPLE if a.demo else a.file.read_text(encoding="utf-8"),"demo":a.demo,"model":model},a.idempotency_key or uuid4().hex)
     elif a.command=="run": out=o.run_one()
     elif a.command=="worker":
         while True:

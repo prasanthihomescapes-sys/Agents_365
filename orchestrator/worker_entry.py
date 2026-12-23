@@ -7,7 +7,11 @@ from workers import ledger, risk, followup, briefing
 def meeting(p):
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"meeting-to-action"))
     from agent import build_graph
-    out=build_graph().invoke({**p,"attempts":0,"issues":[]})
+    from local_model import require_local_model
+    payload=dict(p)
+    if not payload.get("demo"):
+        payload["model"]=require_local_model(payload.get("model","qwen2.5:3b"))
+    out=build_graph().invoke({**payload,"attempts":0,"issues":[]})
     return {k:out[k] for k in ("accepted","issues","minutes","email")}
 
 OPS={"meeting-to-action":meeting,"commitment-ledger":ledger,"risk-deadline":risk,"followup-drafting":followup,"executive-briefing":briefing}

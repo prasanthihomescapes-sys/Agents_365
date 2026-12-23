@@ -1,0 +1,24 @@
+{
+  "version": "studio-acceptance-v1",
+  "review_packet_sha256": "ad84dcf6a46c60831eb23de5d27981492cfe60a599b4ab70a9ea8d6704bedc0a",
+  "repository": "prasanthihomescapes-sys/Agents_365",
+  "candidate_commit": "13bf341cfb1bc07f5281a02f23bb074e65417f5e",
+  "source": {
+    "run_id": 47245680212,
+    "run_attempt": 1,
+    "job_id": 144748232824,
+    "job_log_sha256": "e43449f6d791131d78e479edce2730b1631006cee2d429b39d6bc66363cfd77e"
+  },
+  "results": [
+    {
+      "id": "AC-01",
+      "outcome": "passed",
+      "check": "test_studio_workbench.StudioWorkbenchTests.test_supported_long_goals_keep_the_full_goal_in_the_build_handoff"
+    },
+    {
+      "id": "AC-02",
+      "outcome": "passed",
+      "check": "test_studio_workbench.StudioWorkbenchTests.test_supported_long_goals_keep_the_full_goal_in_the_build_handoff"
+    }
+  ]
+}

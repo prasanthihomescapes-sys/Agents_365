@@ -88,10 +88,10 @@ def draft(state: State):
     return {'minutes':'\n'.join(minutes),'email':'\n'.join(email)}
 
 
-def build_graph():
+def build_graph(*, extract_node=extract):
     from langgraph.graph import StateGraph, START, END
     graph=StateGraph(State)
-    graph.add_node('extract',extract)
+    graph.add_node('extract',extract_node)
     graph.add_node('verify',verify)
     graph.add_node('draft',draft)
     graph.add_edge(START,'extract')
@@ -103,8 +103,14 @@ def build_graph():
 if __name__=='__main__':
     import argparse
     from pathlib import Path
+    from local_model import require_local_model
     p=argparse.ArgumentParser(); p.add_argument('--file',type=Path); p.add_argument('--model',default='qwen2.5:3b'); p.add_argument('--demo',action='store_true'); args=p.parse_args()
     if not args.demo and not args.file: p.error('Use --demo or --file transcript.txt')
+    if not args.demo:
+        try:
+            args.model=require_local_model(args.model)
+        except ValueError as exc:
+            p.error(str(exc))
     text=SAMPLE if args.demo else args.file.read_text(encoding='utf-8')
     result=build_graph().invoke({'transcript':text,'model':args.model,'demo':args.demo,'attempts':0,'issues':[]})
     print(result['minutes']+'\n\n---\n\n'+result['email'])
