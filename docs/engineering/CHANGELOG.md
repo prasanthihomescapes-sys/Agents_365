@@ -2,6 +2,11 @@
 
 Unreleased changes are not production releases. UTC timestamps are tied to Git commits or CI evidence.
 
+## Unreleased — Studio skill registry and dogfood runner
+- Port INT-002 frozen learning cohorts and prospective holdout gates onto the Studio control plane.
+- Add a durable versioned skill registry with investigate/promote approvals, digest binding, and rollback.
+- Reconcile the 15-role `studio-v2` Ollama polling runner without duplicating Engineering Studio role contracts.
+
 ## Unreleased — release governance
 - Planned: clean preflight, strict test execution, complete six-agent CLI smoke, public dashboard interaction smoke, evidence artifacts, HLD and operational runbook.
 - No release claim until the exact candidate commit passes required checks and deployment is verified.

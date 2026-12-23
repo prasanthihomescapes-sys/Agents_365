@@ -1,6 +1,6 @@
 # Prospective Studio evaluation
 
-The grader is deterministic and fixture-only. Before either observation,
+The grader is deterministic. Fixture mode remains the isolated rehearsal path. Frozen-cohort mode grades real skill-registry training and prospective holdout observations. Before either observation,
 the controller freezes and separately pins the evaluator version, baseline
 artifact, task scope, seeded-feedback reference, weights, targets,
 tolerances and holdout IDs. Feedback and holdout IDs must be disjoint.
@@ -24,6 +24,8 @@ an improvement suggestion, promotes a rule, provisions anything, or
 grants authorization. No real approval records, feedback or customer data
 are used by this fixture.
 
-The isolated v10 Studio suite covers successful fixed-weight comparisons,
+The isolated Studio suite covers successful fixed-weight comparisons,
 regression, drift, hard-gate failure, missing and stale evidence, holdout
-contamination, and separation of approval stages.
+contamination, and separation of approval stages. Skill promotion uses the
+same two-step `investigate` then `promote` approvals, bound to the exact
+candidate spec digest, after frozen-cohort evaluation.

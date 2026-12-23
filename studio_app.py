@@ -46,6 +46,7 @@ from studio_team_qa import load_capsule, ready_for_qa, run_candidate_qa
 from studio_qa_retry import finish as finish_qa_attempt, history as qa_retry_history, reserve as reserve_qa_attempt
 from studio_verification_runner import RunnerUnavailable
 from studio_work_order_ui import configured_scope, repository_order
+from studio_skill_workbench import render_skill_registry
 from studio_workbench import GOLDEN_TRANSCRIPT, meeting_demo
 
 BUILD_SECTION = "Build candidate"
@@ -54,7 +55,7 @@ st.set_page_config(page_title="Agents_365 Engineering Studio", page_icon="ðŸ› ï¸
 st.title("Agents_365 Studio")
 st.caption("Local workbench")
 workflow = st.radio("Choose a workflow", ("Engineering review", "Meeting follow-up", "Build an agent", "Release Review",
-                     "Reopen Campaign Review", "Record Pilot Observations"),
+                     "Reopen Campaign Review", "Record Pilot Observations", "Skill registry"),
                     horizontal=True, key="studio_workflow", on_change=clear_campaign_review)
 
 if workflow != "Build an agent":
@@ -108,6 +109,19 @@ if workflow == "Meeting follow-up":
             st.download_button("Download draft email", meeting_result["email"], file_name="meeting-follow-up.txt")
     st.stop()
 
+def private_session_root():
+    if "studio_home" not in st.session_state:
+        configured = os.environ.get("AGENTS365_STUDIO_HOME")
+        if configured:
+            Path(configured).mkdir(parents=True, exist_ok=True)
+        st.session_state.studio_home = tempfile.mkdtemp(prefix="agents365-studio-", dir=configured or None)
+    return st.session_state.studio_home
+
+
+if workflow == "Skill registry":
+    render_skill_registry(private_session_root())
+    st.stop()
+
 st.subheader("Engineering Studio")
 st.markdown("Describe the work once. Get an engineering plan, role-by-role deliverables, and a review packet.")
 st.info("Use fictional or non-sensitive information only. This pilot cannot push code, spend money, or release software.")
@@ -124,15 +138,6 @@ STATUS_TEXT = {
     "unverifiable": "Evidence could not be verified",
     "not_observed": "No run evidence was recorded",
 }
-
-
-def private_session_root():
-    if "studio_home" not in st.session_state:
-        configured = os.environ.get("AGENTS365_STUDIO_HOME")
-        if configured:
-            Path(configured).mkdir(parents=True, exist_ok=True)
-        st.session_state.studio_home = tempfile.mkdtemp(prefix="agents365-studio-", dir=configured or None)
-    return st.session_state.studio_home
 
 
 def render_timeline(snapshot):

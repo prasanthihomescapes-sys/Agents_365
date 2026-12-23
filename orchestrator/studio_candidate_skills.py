@@ -14,6 +14,7 @@ from studio_diff_review import authorization_evidence, authorization_path, revie
 from studio_delivery_skills import CHECKS as DELIVERY_CHECKS, SKILLS as DELIVERY_SKILLS, applies
 from studio_review_skills import SKILLS as REVIEW_SKILLS, docs, review
 from studio_verification_runner import snapshot_entries
+from studio_skill_registry import active_skill
 from studio_work_order import check
 
 SKILLS = {"ux": "ux.streamlit-control-labels@1", "data": "data.structured-artifact-validation@1", **DELIVERY_SKILLS, **REVIEW_SKILLS}
@@ -167,7 +168,7 @@ def candidate_quality(record, packet, *, langgraph):
             if outcome is not None:
                 files.append({"blob_oid": row["after_blob"], **outcome})
         status = "not_applicable" if not files else "failed" if any(x["findings"] for x in files) else "passed"
-        results.append({"role": role, "skill": SKILLS[role], "status": status, "files": files})
+        results.append({"role": role, "skill": active_skill(SKILLS[role]), "status": status, "files": files})
         return True
 
     if langgraph is True:

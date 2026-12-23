@@ -144,6 +144,11 @@ Priority: P0 failures must fail closed. Per-agent quarantine does not guarantee 
 | `orchestrator/evals/meeting.py` | Meeting golden and rubric |
 | `orchestrator/evals/workers.py` | Internal worker rubrics |
 | `orchestrator/tests/test_core.py` | Queue, state, rule and memory tests |
+| `orchestrator/tests/test_learning_evidence.py` | Frozen cohort and prospective holdout tests |
+| `orchestrator/studio_skill_registry.py` | Versioned Studio skills, two-step promotion and rollback |
+| `orchestrator/dogfood_runner.py` | Read-only 15-role Studio and Ollama polling runner |
+| `orchestrator/repo_signals.py` | Read-only repository intake and domain signals |
+| `orchestrator/review_bundle.py` | Local dogfood review bundle writer |
 | `orchestrator/tests/test_governance.py` | Pre-hoc plan and grade tests |
 | `orchestrator/tests/test_cohesion.py` | Legacy workflow isolation tests |
 | `orchestrator/tests/test_domains.py` | Six-agent golden, scope and kill-switch tests |

@@ -57,8 +57,11 @@ snapshot, an isolated worker with task-scoped permissions, independently
 verified results, and explicit controls for every external write. No
 deployments, migrations, communications, credentials, paid model calls,
 or background improvement proposals are enabled here. Production-grade
-authentication, distributed execution, layered memory, and human-gated
-improvement promotion are not implemented by this increment.
+authentication and distributed execution are not implemented by this increment.
+Human-gated skill improvement uses the versioned registry: deterministic `@1`
+defaults stay active until two distinct approvals bind an exact candidate
+digest, and rollback restores the prior version. See the Skill registry
+workflow in the local workbench.
 
 
 ## Coverage and separation of duties
