@@ -38,8 +38,7 @@ def _read_repo_file(repo_path, ref, rel_path):
     try:
         return git_read(repo_path, "show", f"{ref}:{rel_path}")
     except subprocess.CalledProcessError:
-        disk = Path(repo_path) / rel_path
-        return disk.read_text(encoding="utf-8") if disk.is_file() else ""
+        return ""
 
 
 def recent_commits(repo_path, ref="HEAD", limit=8):

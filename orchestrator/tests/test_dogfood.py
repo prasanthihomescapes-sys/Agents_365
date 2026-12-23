@@ -12,6 +12,7 @@ from jsonschema import validate
 
 from domain_contracts import SPECS
 from dogfood_runner import (
+    CLOUD_MODEL_ERROR,
     OLLAMA_UNAVAILABLE_ERROR,
     SIX_AGENTS,
     STUDIO_CATALOG,
@@ -19,8 +20,10 @@ from dogfood_runner import (
     STUDIO_VERSION,
     ensure_outside_repo,
     poll_once,
+    require_local_model,
     run_dogfood_once,
 )
+from repo_signals import _read_repo_file
 from engineering_roles import INTAKE as STUDIO_INTAKE
 from repo_signals import build_domain_signals, build_studio_request
 from signal_bus import Client
@@ -381,6 +384,27 @@ class DogfoodRunnerTests(unittest.TestCase):
                 do_fetch=False,
             )
             self.assertEqual(second, [])
+
+    def test_cloud_model_tags_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Cloud or remote"):
+            require_local_model("qwen2.5:cloud")
+        with self.assertRaisesRegex(ValueError, "Cloud or remote"):
+            run_dogfood_once(REPO_ROOT, "/tmp/agents365-cloud-model", model="gpt-oss:cloud")
+        self.assertEqual(require_local_model("qwen2.5:3b"), "qwen2.5:3b")
+        self.assertIn("Cloud or remote", CLOUD_MODEL_ERROR)
+
+    def test_missing_ref_file_does_not_fall_back_to_working_tree(self):
+        dirty = REPO_ROOT / "docs/engineering/DECISIONS.md"
+        self.assertTrue(dirty.is_file())
+        self.assertEqual(_read_repo_file(REPO_ROOT, "HEAD", "docs/engineering/DOES_NOT_EXIST.md"), "")
+
+    def test_failed_executive_run_is_not_marked_processed(self):
+        with tempfile.TemporaryDirectory(prefix="agents365-retry-") as tmp:
+            first = poll_once(REPO_ROOT, tmp, client_id="dogfood-retry", ref="HEAD", do_fetch=False)
+            self.assertEqual(len(first), 1)
+            self.assertEqual(first[0]["agents"]["executive-operations"]["status"], "failed")
+            second = poll_once(REPO_ROOT, tmp, client_id="dogfood-retry", ref="HEAD", do_fetch=False)
+            self.assertEqual(len(second), 1)
 
 
 if __name__ == "__main__":

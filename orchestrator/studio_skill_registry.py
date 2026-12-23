@@ -16,13 +16,14 @@ from pathlib import Path
 from core import fingerprint
 from engineering_roles import CATALOG, FIXTURE, ROLES, VERSION as STUDIO_VERSION, grade, outputs
 from studio_eval_gate import (
-    COHORT_MODE, GATES, METRICS, MIN_HOLDOUT, MIN_TRAIN, VERSION as EVAL_VERSION,
+    COHORT_MODE, GATES, MAX_CASES, METRICS, MIN_HOLDOUT, MIN_TRAIN, VERSION as EVAL_VERSION,
     cohort_grade, learning_gate,
 )
 from studio_packet_verify import is_digest
 
 REGISTRY_VERSION = "studio-skill-registry-v1"
-STATUSES = ("candidate", "active", "superseded", "rolled_back")
+STATUSES = ("candidate", "active", "superseded", "rolled_back", "withdrawn", "rejected", "expired")
+CLOSED_CANDIDATE = ("withdrawn", "rejected", "expired")
 DEFAULT_SKILLS = {
     "requirements": "requirements.prd-binding",
     "delivery": "delivery.scoped-dispatch",
@@ -78,6 +79,7 @@ def spec_digest(spec):
 
 
 def configured_path():
+    """Return the durable registry path shared by the workbench and consumers."""
     explicit = os.environ.get("AGENTS365_STUDIO_SKILL_REGISTRY")
     if explicit:
         return Path(explicit)
@@ -88,23 +90,33 @@ def configured_path():
 
 
 def active_skill(default_identity):
-    """Return the active identity, or the deterministic @1 default."""
+    """Return a re-verified active identity, or the deterministic @1 default.
+
+    This is a read path: invalid active rows are not reused and the database is
+    not rewritten here. Callers receive the last verified prior identity.
+    """
     if not isinstance(default_identity, str) or "@" not in default_identity:
         return default_identity
     skill_id, _, _version = default_identity.rpartition("@")
     path = configured_path()
     if path is None or not path.is_file() or skill_id not in ROLE_FOR_SKILL:
         return default_identity
-    registry = SkillRegistry(path)
+    registry = SkillRegistry(path, readonly=True)
     try:
-        active = registry.active(skill_id)
-        return active["identity"] if active else default_identity
+        return registry.verified_identity(skill_id, default_identity)
+    except (SkillBlocked, sqlite3.Error, ValueError, TypeError, KeyError):
+        return default_identity
     finally:
         registry.close()
 
 
-def _connect(path):
+def _connect(path, readonly=False):
     path = Path(path)
+    if readonly:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -118,16 +130,19 @@ def _connect(path):
 
 
 class SkillRegistry:
-    def __init__(self, path):
+    def __init__(self, path, *, readonly=False):
         self.path = Path(path)
-        self.db = _connect(self.path)
+        self.readonly = readonly
+        self.db = _connect(self.path, readonly=readonly)
+        if readonly:
+            return
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS skills (
           skill_id TEXT PRIMARY KEY, active_version INTEGER NOT NULL, updated REAL NOT NULL
         );
         CREATE TABLE IF NOT EXISTS skill_versions (
           skill_id TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, digest TEXT NOT NULL,
-          status TEXT NOT NULL CHECK(status IN ('candidate','active','superseded','rolled_back')),
+          status TEXT NOT NULL CHECK(status IN ('candidate','active','superseded','rolled_back','withdrawn','rejected','expired')),
           supersedes INTEGER, rollback_to INTEGER, created REAL NOT NULL,
           PRIMARY KEY(skill_id, version), UNIQUE(digest)
         );
@@ -181,6 +196,10 @@ class SkillRegistry:
         CREATE TRIGGER IF NOT EXISTS skill_case_review_immutable BEFORE UPDATE ON skill_cases
           WHEN OLD.reviewed IS NOT NULL
           BEGIN SELECT RAISE(ABORT,'immutable skill case review'); END;
+        CREATE TRIGGER IF NOT EXISTS skill_receipt_no_update BEFORE UPDATE ON skill_receipts
+          BEGIN SELECT RAISE(ABORT,'immutable skill receipt'); END;
+        CREATE TRIGGER IF NOT EXISTS skill_receipt_no_delete BEFORE DELETE ON skill_receipts
+          BEGIN SELECT RAISE(ABORT,'immutable skill receipt'); END;
         """)
         with self.tx():
             self._seed()
@@ -190,6 +209,7 @@ class SkillRegistry:
 
     @contextmanager
     def tx(self):
+        need(not self.readonly, "Registry is read-only.")
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
@@ -222,8 +242,14 @@ class SkillRegistry:
                 "SELECT skill_id,version,digest,status,supersedes,rollback_to,created FROM skill_versions WHERE skill_id=? ORDER BY version",
                 (skill_id,))]
             rows.append({"skill_id": skill_id, "role": ROLE_FOR_SKILL[skill_id],
-                         "active": active, "candidate": candidate, "versions": versions})
+                         "active": active, "candidate": candidate, "versions": versions,
+                         "next_version": self.next_version(skill_id)})
         return rows
+
+    def next_version(self, skill_id):
+        row = self.db.execute(
+            "SELECT coalesce(max(version),0) FROM skill_versions WHERE skill_id=?", (skill_id,)).fetchone()
+        return int(row[0]) + 1
 
     def active(self, skill_id):
         row = self.db.execute(
@@ -280,35 +306,48 @@ class SkillRegistry:
                             (int(accepted), reviewer, time.time(), case_id))
             self.receipt("case_reviewed", case_id=case_id, accepted=accepted, reviewer=reviewer)
 
-    def _accepted_cases(self, skill_id, *, after=0, through=None):
-        sql = "SELECT * FROM skill_cases WHERE skill_id=? AND accepted=1 AND reviewed IS NOT NULL AND id>?"
+    def _window_cases(self, skill_id, *, after=0, through=None):
+        sql = "SELECT * FROM skill_cases WHERE skill_id=? AND id>?"
         args = [skill_id, after]
         if through is not None:
             sql += " AND id<=?"
             args.append(through)
         return self.db.execute(sql + " ORDER BY id", args).fetchall()
 
+    def _clean_cohort(self, rows, minimum, label):
+        need(rows, f"{label} is empty.")
+        need(all(row["reviewed"] is not None for row in rows), f"{label} has unreviewed cases.")
+        need(all(row["accepted"] == 1 for row in rows), f"{label} has rejected cases.")
+        need(len(rows) >= minimum, f"Insufficient {label}.")
+        need(len(rows) <= MAX_CASES, f"{label} exceeds the cohort size limit.")
+        hashes = []
+        for row in rows:
+            payload = json.loads(row["payload"])
+            digest = self.content_hash(row["skill_id"], payload)
+            need(digest == row["content_hash"], f"{label} content hash mismatch.")
+            hashes.append(digest)
+        need(len(set(hashes)) == len(hashes), f"{label} content is not distinct.")
+        return rows
+
     def propose(self, skill_id, spec):
         need(skill_id in ROLE_FOR_SKILL, "Unknown Studio skill.")
         need(isinstance(spec, dict), "Candidate spec must be an object.")
-        active = self.active(skill_id)
-        need(active is not None, "Active skill version is missing.")
-        need(self.candidate(skill_id) is None, "Skill already has a candidate.")
-        version = active["version"] + 1
-        expected = {**default_spec(skill_id, version), **{k: spec[k] for k in spec if k in ("notes", "implementation")}}
-        expected["skill_id"] = skill_id
-        expected["version"] = version
-        expected["identity"] = f"{skill_id}@{version}"
-        expected["role"] = ROLE_FOR_SKILL[skill_id]
-        digest = spec_digest(expected)
-        training = self._accepted_cases(skill_id)
-        need(len(training) >= TRAIN_COUNT, "Insufficient frozen training cases.")
-        hashes = [row["content_hash"] for row in training]
-        need(len(set(hashes)) == len(hashes), "Training content is not distinct.")
-        watermark = self.db.execute("SELECT coalesce(max(id),0) FROM skill_cases").fetchone()[0]
-        now = int(time.time())
-        plan = self._plan(skill_id, active, digest, training, watermark, now)
         with self.tx():
+            self._expire_stale_candidate(skill_id)
+            active = self.active(skill_id)
+            need(active is not None, "Active skill version is missing.")
+            need(self.candidate(skill_id) is None, "Skill already has a candidate.")
+            version = self.next_version(skill_id)
+            expected = {**default_spec(skill_id, version), **{k: spec[k] for k in spec if k in ("notes", "implementation")}}
+            expected["skill_id"] = skill_id
+            expected["version"] = version
+            expected["identity"] = f"{skill_id}@{version}"
+            expected["role"] = ROLE_FOR_SKILL[skill_id]
+            digest = spec_digest(expected)
+            training = self._clean_cohort(self._window_cases(skill_id), TRAIN_COUNT, "training cases")
+            watermark = self.db.execute("SELECT coalesce(max(id),0) FROM skill_cases").fetchone()[0]
+            now = int(time.time())
+            plan = self._plan(skill_id, active, digest, training, watermark, now)
             self.db.execute(
                 "INSERT INTO skill_versions VALUES (?,?,?,?,?,?,?,?)",
                 (skill_id, version, json.dumps(expected, sort_keys=True), digest, "candidate",
@@ -332,7 +371,7 @@ class SkillRegistry:
             "weights": dict(zip(METRICS, (50, 30, 20))),
             "targets": dict.fromkeys(METRICS, 100),
             "max_plan_drift": 0, "max_case_regression": 0, "min_weighted_gain": 0,
-            "feedback_ids": feedback, "holdout_ids": [],  # filled at evaluation
+            "feedback_ids": feedback, "holdout_ids": [],
             "proposal_watermark": watermark, "frozen_at": now, "expires_at": now + WINDOW,
         }
 
@@ -366,21 +405,22 @@ class SkillRegistry:
         return metrics, gates, result
 
     def evaluate(self, digest, *, now=None):
-        cohort_preview = self.db.execute("SELECT frozen_at FROM skill_cohorts WHERE digest=?", (digest,)).fetchone()
+        cohort_preview = self.db.execute("SELECT frozen_at, skill_id FROM skill_cohorts WHERE digest=?", (digest,)).fetchone()
         floor = (int(cohort_preview["frozen_at"]) + 2) if cohort_preview else int(time.time())
         now = int(max(int(time.time() if now is None else now), floor))
         candidate = self.by_digest(digest)
         need(candidate and candidate["status"] == "candidate", "Candidate digest is not current.")
         cohort = self.db.execute("SELECT * FROM skill_cohorts WHERE digest=?", (digest,)).fetchone()
         need(cohort is not None, "Frozen cohort is missing.")
-        training = self.db.execute(
+        need(now < int(cohort["frozen_at"]) + WINDOW, "Candidate evaluation window has expired.")
+        training_refs = self.db.execute(
             "SELECT * FROM skill_evidence WHERE digest=? AND stage='train' ORDER BY case_id", (digest,)).fetchall()
-        need(len(training) >= TRAIN_COUNT, "Frozen training evidence is incomplete.")
-        holdout = self._accepted_cases(candidate["skill_id"], after=cohort["proposal_watermark"])
-        need(len(holdout) >= HOLDOUT_COUNT, "Prospective holdout is incomplete.")
-        train_hashes = {row["content_hash"] for row in training}
+        need(len(training_refs) >= TRAIN_COUNT, "Frozen training evidence is incomplete.")
+        holdout = self._clean_cohort(
+            self._window_cases(candidate["skill_id"], after=cohort["proposal_watermark"]),
+            HOLDOUT_COUNT, "prospective holdout")
+        train_hashes = {row["content_hash"] for row in training_refs}
         hold_hashes = [row["content_hash"] for row in holdout]
-        need(len(set(hold_hashes)) == len(hold_hashes), "Holdout content is not distinct.")
         need(not train_hashes & set(hold_hashes), "Holdout overlaps frozen training content.")
         for row in holdout:
             need(row["id"] > cohort["proposal_watermark"], "Holdout was not submitted after the proposal.")
@@ -388,13 +428,14 @@ class SkillRegistry:
         plan["holdout_ids"] = sorted(hold_hashes)
         plan_pin = fingerprint(plan)
         active = self.active(candidate["skill_id"])
+        need(active is not None and active["digest"] == plan["baseline_sha256"], "Candidate baseline is stale.")
         baseline_cases, candidate_cases = [], []
         observed_at = now
         for row in holdout:
             payload = json.loads(row["payload"])
             base_metrics, base_gates, _ = self._score_case(candidate["skill_id"], payload, active["spec"])
             new_metrics, new_gates, _ = self._score_case(candidate["skill_id"], payload, candidate["spec"])
-            submitted_marker = cohort["proposal_watermark"] + 1
+            submitted_marker = int(row["id"])
             baseline_cases.append({"id": row["content_hash"], "metrics": base_metrics, "gates": base_gates,
                                    "submitted_at": submitted_marker})
             candidate_cases.append({"id": row["content_hash"], "metrics": new_metrics, "gates": new_gates,
@@ -429,6 +470,10 @@ class SkillRegistry:
                          evaluation_sha256=fingerprint(evaluation), holdout=len(holdout))
         return evaluation
 
+    def stored_evaluation(self, digest):
+        row = self.db.execute("SELECT evaluation FROM skill_evaluations WHERE digest=?", (digest,)).fetchone()
+        return json.loads(row["evaluation"]) if row else None
+
     def _approval(self, stage, evaluation_pin, proposal, prior, reviewer, now):
         return {
             "version": EVAL_VERSION, "mode": COHORT_MODE, "stage": stage,
@@ -446,7 +491,6 @@ class SkillRegistry:
         evaluation = json.loads(row["evaluation"])
         now = max(int(time.time() if now is None else now), evaluation["observed_at"])
         approval = self._approval("investigate", row["evaluation_sha256"], None, None, reviewer, now)
-        # learning_gate approval schema does not include reviewer; strip for the gate.
         gate_approval = {k: approval[k] for k in approval if k != "reviewer"}
         learning_gate(evaluation, row["evaluation_sha256"], gate_approval, fingerprint(gate_approval),
                       stage="investigate", now=now)
@@ -497,9 +541,37 @@ class SkillRegistry:
                          previous=active["version"])
         return self.active(candidate["skill_id"])
 
+    def close_candidate(self, digest, reviewer, status):
+        need(reviewer, "Owner identity required.")
+        need(status in CLOSED_CANDIDATE, "Candidate close status is invalid.")
+        with self.tx():
+            current = self.db.execute(
+                "SELECT * FROM skill_versions WHERE digest=? AND status='candidate'", (digest,)).fetchone()
+            need(current is not None, "Candidate digest is not current.")
+            self.db.execute("UPDATE skill_versions SET status=? WHERE digest=?", (status, digest))
+            self.receipt("candidate_closed", digest=digest, reviewer=reviewer, status=status,
+                         skill_id=current["skill_id"], version=current["version"])
+        return self.by_digest(digest)
+
+    def _expire_stale_candidate(self, skill_id):
+        candidate = self.candidate(skill_id)
+        if not candidate:
+            return
+        cohort = self.db.execute("SELECT * FROM skill_cohorts WHERE digest=?", (candidate["digest"],)).fetchone()
+        if cohort and int(time.time()) >= int(cohort["frozen_at"]) + WINDOW:
+            self.db.execute("UPDATE skill_versions SET status='expired' WHERE digest=?", (candidate["digest"],))
+            self.receipt("candidate_closed", digest=candidate["digest"], reviewer="registry",
+                         status="expired", skill_id=skill_id, version=candidate["version"])
+
     def rollback(self, skill_id, reviewer):
         need(skill_id in ROLE_FOR_SKILL and reviewer, "Owner rollback required.")
         with self.tx():
+            open_candidate = self.candidate(skill_id)
+            if open_candidate:
+                self.db.execute("UPDATE skill_versions SET status='withdrawn' WHERE digest=?",
+                                (open_candidate["digest"],))
+                self.receipt("candidate_closed", digest=open_candidate["digest"], reviewer=reviewer,
+                             status="withdrawn", skill_id=skill_id, version=open_candidate["version"])
             active = self.db.execute(
                 "SELECT * FROM skill_versions WHERE skill_id=? AND status='active'", (skill_id,)).fetchone()
             need(active is not None and active["rollback_to"], "No prior version is available to restore.")
@@ -524,15 +596,36 @@ class SkillRegistry:
 
     def reverify_active(self, skill_id):
         active = self.active(skill_id)
-        need(active is not None, "Active skill version is missing.")
+        if not active:
+            return False
+        if fingerprint(active["spec"]) != active["digest"]:
+            return False
+        if active["spec"].get("identity") != f"{skill_id}@{active['version']}":
+            return False
         if active["version"] == 1:
-            return True
+            return active["digest"] == spec_digest(default_spec(skill_id, 1))
         cohort = self.db.execute("SELECT * FROM skill_cohorts WHERE digest=?", (active["digest"],)).fetchone()
         evaluation = self.db.execute("SELECT * FROM skill_evaluations WHERE digest=?", (active["digest"],)).fetchone()
+        investigate = self.db.execute(
+            "SELECT * FROM skill_approvals WHERE digest=? AND stage='investigate'", (active["digest"],)).fetchone()
         promote = self.db.execute(
             "SELECT * FROM skill_approvals WHERE digest=? AND stage='promote'", (active["digest"],)).fetchone()
-        if not cohort or not evaluation or not promote:
+        if not cohort or not evaluation or not investigate or not promote:
             return False
+        if fingerprint(json.loads(cohort["plan"])) != cohort["plan_sha256"]:
+            return False
+        stored_eval = json.loads(evaluation["evaluation"])
+        if fingerprint(stored_eval) != evaluation["evaluation_sha256"]:
+            return False
+        if stored_eval.get("status") != "qualified_evidence_only" or stored_eval.get("candidate_sha256") != active["digest"]:
+            return False
+        for approval_row in (investigate, promote):
+            approval = json.loads(approval_row["approval"])
+            gate_approval = {k: approval[k] for k in approval if k != "reviewer"}
+            if fingerprint(gate_approval) != approval_row["approval_sha256"]:
+                return False
+            if approval.get("reviewer") != approval_row["reviewer"]:
+                return False
         train = self.db.execute(
             "SELECT * FROM skill_evidence WHERE digest=? AND stage='train'", (active["digest"],)).fetchall()
         hold = self.db.execute(
@@ -541,12 +634,27 @@ class SkillRegistry:
             return False
         for row in list(train) + list(hold):
             case = self.db.execute("SELECT * FROM skill_cases WHERE id=?", (row["case_id"],)).fetchone()
-            if (not case or case["accepted"] != 1 or case["content_hash"] != row["content_hash"]
-                    or case["skill_id"] != skill_id):
+            if not case or case["accepted"] != 1 or case["reviewed"] is None or case["skill_id"] != skill_id:
+                return False
+            payload = json.loads(case["payload"])
+            if (case["content_hash"] != row["content_hash"]
+                    or self.content_hash(skill_id, payload) != row["content_hash"]):
                 return False
             if row["stage"] == "holdout" and case["id"] <= cohort["proposal_watermark"]:
                 return False
-        return json.loads(evaluation["evaluation"]).get("status") == "qualified_evidence_only"
+        return True
+
+    def verified_identity(self, skill_id, default_identity):
+        active = self.active(skill_id)
+        if active and self.reverify_active(skill_id):
+            return active["identity"]
+        if active and active.get("rollback_to"):
+            prior = self.version(skill_id, active["rollback_to"])
+            if prior and prior["version"] == 1 and fingerprint(prior["spec"]) == prior["digest"]:
+                return prior["identity"]
+            if prior and prior["digest"] == spec_digest(default_spec(skill_id, 1)):
+                return prior["identity"]
+        return default_identity
 
     def receipts(self, limit=50):
         return [dict(row) for row in self.db.execute(

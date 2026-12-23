@@ -119,7 +119,7 @@ def private_session_root():
 
 
 if workflow == "Skill registry":
-    render_skill_registry(private_session_root())
+    render_skill_registry()
     st.stop()
 
 st.subheader("Engineering Studio")

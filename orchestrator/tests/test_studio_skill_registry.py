@@ -71,14 +71,14 @@ class SkillRegistryTests(unittest.TestCase):
             case_id = self.registry.submit_case(self.skill, payload)
             if self.registry.db.execute("SELECT reviewed FROM skill_cases WHERE id=?", (case_id,)).fetchone()[0] is None:
                 self.registry.review_case(case_id, True, "owner")
-        with self.assertRaisesRegex(SkillBlocked, "Insufficient frozen training"):
+        with self.assertRaisesRegex(SkillBlocked, "Insufficient training cases"):
             self.registry.propose(self.skill, {"notes": "dup"})
 
     def test_prequeued_holdout_is_not_prospective(self):
         self.accept_cases(5, "train")
         pre = self.accept_cases(3, "pre")
         candidate = self.registry.propose(self.skill, {"notes": "later"})
-        with self.assertRaisesRegex(SkillBlocked, "Prospective holdout"):
+        with self.assertRaisesRegex(SkillBlocked, "prospective holdout"):
             self.registry.evaluate(candidate["digest"])
         self.accept_cases(3, "after")
         evaluation = self.registry.evaluate(candidate["digest"])
@@ -128,6 +128,8 @@ class SkillRegistryTests(unittest.TestCase):
         self.registry.db.execute("DROP TRIGGER skill_case_review_immutable")
         self.registry.db.execute("UPDATE skill_cases SET accepted=0 WHERE id=?", (case_id,))
         self.assertFalse(self.registry.reverify_active(self.skill))
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_SKILL_REGISTRY": str(self.registry.path)}):
+            self.assertEqual(active_skill(f"{self.skill}@1"), f"{self.skill}@1")
 
     def test_streamlit_skill_registry_keeps_v1_defaults_visible(self):
         from streamlit.testing.v1 import AppTest
@@ -138,6 +140,129 @@ class SkillRegistryTests(unittest.TestCase):
         self.assertTrue(any("Versioned skill registry" in x.value for x in app.subheader))
         self.assertTrue(any("deterministic @1 default" in x.value for x in app.caption))
         self.assertTrue(any("requirements.prd-binding@1" in x.value for x in app.text))
+        self.assertTrue((self.root / "skill-registry.sqlite").is_file())
+
+    def test_durable_promotion_survives_a_fresh_store_handle(self):
+        home = self.root / "durable-home"
+        home.mkdir()
+        path = home / "skill-registry.sqlite"
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_HOME": str(home)}):
+            first = SkillRegistry(path)
+            try:
+                for i in range(5):
+                    case_id = first.submit_case(self.skill, {"request": brief(f"ui-train-{i}"), "n": i})
+                    first.review_case(case_id, True, "owner")
+                candidate = first.propose(self.skill, {"notes": "durable"})
+                for i in range(3):
+                    case_id = first.submit_case(self.skill, {"request": brief(f"ui-hold-{i}"), "n": i})
+                    first.review_case(case_id, True, "owner")
+                first.evaluate(candidate["digest"])
+                first.investigate(candidate["digest"], "alice")
+                first.promote(candidate["digest"], "bob")
+            finally:
+                first.close()
+            self.assertEqual(active_skill(f"{self.skill}@1"), f"{self.skill}@2")
+            second = SkillRegistry(path)
+            try:
+                self.assertEqual(second.active(self.skill)["identity"], f"{self.skill}@2")
+            finally:
+                second.close()
+            from streamlit.testing.v1 import AppTest
+            app = AppTest.from_file(str(ROOT / "studio_app.py"), default_timeout=30).run()
+            app.radio(key="studio_workflow").set_value("Skill registry").run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any(f"{self.skill}@2" in x.value for x in app.text))
+
+    def test_rejected_and_pending_holdouts_block_evaluation(self):
+        candidate = self.propose()
+        rejected = self.registry.submit_case(self.skill, {"request": brief("hold-rejected"), "n": 1})
+        self.registry.review_case(rejected, False, "owner")
+        for i in range(3):
+            case_id = self.registry.submit_case(self.skill, {"request": brief(f"hold-ok-{i}"), "n": i})
+            self.registry.review_case(case_id, True, "owner")
+        with self.assertRaisesRegex(SkillBlocked, "rejected"):
+            self.registry.evaluate(candidate["digest"])
+        pending_candidate_skill = DEFAULT_SKILLS["delivery"]
+        self.accept_cases(5, "delivery-train", skill=pending_candidate_skill)
+        pending_candidate = self.registry.propose(pending_candidate_skill, {"notes": "pending"})
+        self.registry.submit_case(pending_candidate_skill, {"request": brief("hold-pending"), "n": 9})
+        for i in range(3):
+            case_id = self.registry.submit_case(pending_candidate_skill, {"request": brief(f"delivery-hold-{i}"), "n": i})
+            self.registry.review_case(case_id, True, "owner")
+        with self.assertRaisesRegex(SkillBlocked, "unreviewed"):
+            self.registry.evaluate(pending_candidate["digest"])
+
+    def test_rejected_and_pending_training_block_proposal(self):
+        self.accept_cases(5, "train")
+        rejected = self.registry.submit_case(self.skill, {"request": brief("train-rejected"), "n": 99})
+        self.registry.review_case(rejected, False, "owner")
+        with self.assertRaisesRegex(SkillBlocked, "rejected"):
+            self.registry.propose(self.skill, {"notes": "blocked"})
+        other = DEFAULT_SKILLS["architecture"]
+        self.accept_cases(5, "arch-train", skill=other)
+        self.registry.submit_case(other, {"request": brief("arch-pending"), "n": 3})
+        with self.assertRaisesRegex(SkillBlocked, "unreviewed"):
+            self.registry.propose(other, {"notes": "blocked"})
+
+    def test_rollback_then_upgrade_allocates_the_next_unused_version(self):
+        candidate, _ = self.qualify()
+        self.registry.investigate(candidate["digest"], "alice")
+        self.registry.promote(candidate["digest"], "bob")
+        self.registry.rollback(self.skill, "carol")
+        self.accept_cases(5, "train-again")
+        nxt = self.registry.propose(self.skill, {"notes": "after rollback"})
+        self.assertEqual(nxt["version"], 3)
+        self.assertEqual(nxt["identity"], f"{self.skill}@3")
+        self.assertEqual(nxt["supersedes"], 1)
+
+    def test_failed_expired_and_withdrawn_candidates_can_be_replaced(self):
+        candidate = self.propose()
+        self.accept_cases(3, "hold")
+        evaluation = self.registry.evaluate(candidate["digest"])
+        self.assertEqual(evaluation["status"], "qualified_evidence_only")
+        self.registry.close_candidate(candidate["digest"], "owner", "withdrawn")
+        self.assertIsNone(self.registry.candidate(self.skill))
+        replacement = self.registry.propose(self.skill, {"notes": "replacement"})
+        self.assertEqual(replacement["version"], 3)
+        self.registry.close_candidate(replacement["digest"], "owner", "rejected")
+        expired = self.registry.propose(self.skill, {"notes": "expire-me"})
+        self.registry.close_candidate(expired["digest"], "owner", "expired")
+        again = self.registry.propose(self.skill, {"notes": "after expire"})
+        self.assertEqual(again["status"], "candidate")
+
+    def test_rollback_closes_an_open_candidate(self):
+        candidate, _ = self.qualify()
+        self.registry.investigate(candidate["digest"], "alice")
+        self.registry.promote(candidate["digest"], "bob")
+        self.accept_cases(5, "more-train")
+        open_candidate = self.registry.propose(self.skill, {"notes": "open during rollback"})
+        self.registry.rollback(self.skill, "carol")
+        self.assertEqual(self.registry.by_digest(open_candidate["digest"])["status"], "withdrawn")
+        self.assertEqual(self.registry.active(self.skill)["version"], 1)
+
+    def test_oversized_training_cohort_is_rejected_before_insert(self):
+        self.accept_cases(65, "too-many")
+        with self.assertRaisesRegex(SkillBlocked, "cohort size"):
+            self.registry.propose(self.skill, {"notes": "too big"})
+        self.assertIsNone(self.registry.candidate(self.skill))
+
+    def test_tampered_active_skill_is_not_reused_by_active_skill(self):
+        candidate, _ = self.qualify()
+        self.registry.investigate(candidate["digest"], "alice")
+        self.registry.promote(candidate["digest"], "bob")
+        case_id = self.registry.db.execute(
+            "SELECT case_id FROM skill_evidence WHERE digest=? AND stage='train' LIMIT 1",
+            (candidate["digest"],)).fetchone()[0]
+        self.registry.db.execute("DROP TRIGGER skill_case_review_immutable")
+        self.registry.db.execute("UPDATE skill_cases SET accepted=0 WHERE id=?", (case_id,))
+        self.assertFalse(self.registry.reverify_active(self.skill))
+        with patch.dict(os.environ, {"AGENTS365_STUDIO_SKILL_REGISTRY": str(self.registry.path)}):
+            self.assertEqual(active_skill(f"{self.skill}@1"), f"{self.skill}@1")
+
+    def test_promotion_without_investigation_is_rejected(self):
+        candidate, _ = self.qualify()
+        with self.assertRaisesRegex(SkillBlocked, "Investigation approval"):
+            self.registry.promote(candidate["digest"], "bob")
 
 
 if __name__ == "__main__":

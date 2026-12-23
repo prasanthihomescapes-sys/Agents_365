@@ -40,6 +40,7 @@ from review_bundle import write_review_bundle  # noqa: E402
 from signal_bus import Client  # noqa: E402
 
 OLLAMA_UNAVAILABLE_ERROR = "Local Ollama is unavailable. Start Ollama and pull the selected model."
+CLOUD_MODEL_ERROR = "Cloud or remote Ollama model tags are not allowed. Use a local model tag."
 SIX_AGENTS = (
     "life-management",
     "personal-finance",
@@ -71,6 +72,16 @@ def ensure_outside_repo(path, repo_path):
     raise ValueError(
         f"State/report directory {resolved} must live outside repository working tree {repo_resolved}"
     )
+
+
+def require_local_model(model):
+    """Reject cloud-tagged or remote model identifiers so execution stays local."""
+    tag = (model or "").strip()
+    lowered = tag.lower()
+    if (not tag or "://" in tag or "/" in tag or lowered.endswith(":cloud")
+            or ":cloud" in lowered or lowered.startswith("cloud")):
+        raise ValueError(CLOUD_MODEL_ERROR)
+    return tag
 
 
 def check_ollama_loopback(timeout=2.0):
@@ -207,6 +218,7 @@ def run_dogfood_once(
     """
     repo = Path(repo_path).resolve()
     root = ensure_outside_repo(state_root, repo)
+    model = require_local_model(model)
     db_root = root / "db"
     started_utc = datetime.now(timezone.utc).isoformat()
 
@@ -390,10 +402,19 @@ def poll_once(
             occurrence_suffix=suffix,
             pr_summaries=target["pr_summaries"],
         )
-        state[key] = sha
-        _save_poll_state(state_file, state)
+        if _run_complete(result):
+            state[key] = sha
+            _save_poll_state(state_file, state)
         runs.append(result)
     return runs
+
+
+def _run_complete(result):
+    studio = result.get("studio_counts") or {}
+    if studio.get("review") != studio.get("total") or studio.get("failed"):
+        return False
+    executive = (result.get("agents") or {}).get("executive-operations") or {}
+    return executive.get("status") != "failed"
 
 
 def main(argv=None):
@@ -416,7 +437,7 @@ def main(argv=None):
     parser.add_argument("--ref", default="HEAD", help="Git ref to poll (e.g. HEAD, origin/main).")
     parser.add_argument("--pr-ref", action="append", default=[], help="Additional git ref(s) for tracked PRs.")
     parser.add_argument("--github-repo", default=None, help="Optional owner/repo for read-only open PR summaries.")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Local Ollama model tag (default: qwen2.5:3b).")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Local Ollama model tag (default: qwen2.5:3b). Cloud tags are rejected.")
     parser.add_argument("--once", action="store_true", help="Run a single poll cycle and exit.")
     parser.add_argument("--force", action="store_true", help="Run even if the current commit SHA was already processed.")
     parser.add_argument("--no-fetch", action="store_true", help="Skip git fetch (inspect local refs only).")
