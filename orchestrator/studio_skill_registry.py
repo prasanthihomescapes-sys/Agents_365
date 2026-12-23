@@ -138,7 +138,8 @@ class SkillRegistry:
             return
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS skills (
-          skill_id TEXT PRIMARY KEY, active_version INTEGER NOT NULL, updated REAL NOT NULL
+          skill_id TEXT PRIMARY KEY, active_version INTEGER NOT NULL, updated REAL NOT NULL,
+          train_after INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS skill_versions (
           skill_id TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, digest TEXT NOT NULL,
@@ -201,8 +202,14 @@ class SkillRegistry:
         CREATE TRIGGER IF NOT EXISTS skill_receipt_no_delete BEFORE DELETE ON skill_receipts
           BEGIN SELECT RAISE(ABORT,'immutable skill receipt'); END;
         """)
+        self._ensure_training_window_column()
         with self.tx():
             self._seed()
+
+    def _ensure_training_window_column(self):
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(skills)")}
+        if "train_after" not in columns:
+            self.db.execute("ALTER TABLE skills ADD COLUMN train_after INTEGER NOT NULL DEFAULT 0")
 
     def close(self):
         self.db.close()
@@ -227,7 +234,9 @@ class SkillRegistry:
         for skill_id in SKILL_IDS:
             spec = default_spec(skill_id, 1)
             digest = spec_digest(spec)
-            self.db.execute("INSERT OR IGNORE INTO skills VALUES (?,?,?)", (skill_id, 1, now))
+            self.db.execute(
+                "INSERT OR IGNORE INTO skills(skill_id, active_version, updated, train_after) VALUES (?,?,?,?)",
+                (skill_id, 1, now, 0))
             self.db.execute(
                 "INSERT OR IGNORE INTO skill_versions VALUES (?,?,?,?,?,?,?,?)",
                 (skill_id, 1, json.dumps(spec, sort_keys=True), digest, "active", None, None, now),
@@ -243,7 +252,8 @@ class SkillRegistry:
                 (skill_id,))]
             rows.append({"skill_id": skill_id, "role": ROLE_FOR_SKILL[skill_id],
                          "active": active, "candidate": candidate, "versions": versions,
-                         "next_version": self.next_version(skill_id)})
+                         "next_version": self.next_version(skill_id),
+                         "train_after": self.training_floor(skill_id)})
         return rows
 
     def next_version(self, skill_id):
@@ -306,6 +316,32 @@ class SkillRegistry:
                             (int(accepted), reviewer, time.time(), case_id))
             self.receipt("case_reviewed", case_id=case_id, accepted=accepted, reviewer=reviewer)
 
+    def training_floor(self, skill_id):
+        need(skill_id in ROLE_FOR_SKILL, "Unknown Studio skill.")
+        row = self.db.execute("SELECT train_after FROM skills WHERE skill_id=?", (skill_id,)).fetchone()
+        need(row is not None, "Unknown Studio skill.")
+        return int(row["train_after"])
+
+    def _skill_case_watermark(self, skill_id):
+        return int(self.db.execute(
+            "SELECT coalesce(max(id),0) FROM skill_cases WHERE skill_id=?", (skill_id,)).fetchone()[0])
+
+    def _advance_training_window(self, skill_id, reviewer, reason):
+        floor = max(self.training_floor(skill_id), self._skill_case_watermark(skill_id))
+        self.db.execute("UPDATE skills SET train_after=?, updated=? WHERE skill_id=?",
+                        (floor, time.time(), skill_id))
+        self.receipt("training_window_advanced", skill_id=skill_id, reviewer=reviewer,
+                     train_after=floor, reason=reason)
+        return floor
+
+    def reset_training_window(self, skill_id, reviewer):
+        """Owner-attributed start of a new training cohort after the current case watermark."""
+        need(skill_id in ROLE_FOR_SKILL and reviewer, "Owner training-window reset required.")
+        with self.tx():
+            self._expire_stale_candidate(skill_id)
+            need(self.candidate(skill_id) is None, "Close the open candidate before starting a new training cohort.")
+            return self._advance_training_window(skill_id, reviewer, "owner_reset")
+
     def _window_cases(self, skill_id, *, after=0, through=None):
         sql = "SELECT * FROM skill_cases WHERE skill_id=? AND id>?"
         args = [skill_id, after]
@@ -344,7 +380,9 @@ class SkillRegistry:
             expected["identity"] = f"{skill_id}@{version}"
             expected["role"] = ROLE_FOR_SKILL[skill_id]
             digest = spec_digest(expected)
-            training = self._clean_cohort(self._window_cases(skill_id), TRAIN_COUNT, "training cases")
+            train_after = self.training_floor(skill_id)
+            training = self._clean_cohort(
+                self._window_cases(skill_id, after=train_after), TRAIN_COUNT, "training cases")
             watermark = self.db.execute("SELECT coalesce(max(id),0) FROM skill_cases").fetchone()[0]
             now = int(time.time())
             plan = self._plan(skill_id, active, digest, training, watermark, now)
@@ -359,7 +397,7 @@ class SkillRegistry:
                 self.db.execute("INSERT INTO skill_evidence VALUES (?,?,?,?)",
                                 (digest, "train", row["id"], row["content_hash"]))
             self.receipt("candidate_proposed", skill_id=skill_id, version=version, digest=digest,
-                         watermark=watermark, training=len(training))
+                         watermark=watermark, train_after=train_after, training=len(training))
         return self.by_digest(digest)
 
     def _plan(self, skill_id, active, digest, training, watermark, now):
@@ -539,6 +577,7 @@ class SkillRegistry:
             self.receipt("candidate_promoted", digest=digest, reviewer=reviewer,
                          skill_id=current["skill_id"], version=current["version"],
                          previous=active["version"])
+            self._advance_training_window(current["skill_id"], reviewer, "promoted")
         return self.active(candidate["skill_id"])
 
     def close_candidate(self, digest, reviewer, status):
@@ -551,6 +590,7 @@ class SkillRegistry:
             self.db.execute("UPDATE skill_versions SET status=? WHERE digest=?", (status, digest))
             self.receipt("candidate_closed", digest=digest, reviewer=reviewer, status=status,
                          skill_id=current["skill_id"], version=current["version"])
+            self._advance_training_window(current["skill_id"], reviewer, status)
         return self.by_digest(digest)
 
     def _expire_stale_candidate(self, skill_id):
@@ -562,6 +602,7 @@ class SkillRegistry:
             self.db.execute("UPDATE skill_versions SET status='expired' WHERE digest=?", (candidate["digest"],))
             self.receipt("candidate_closed", digest=candidate["digest"], reviewer="registry",
                          status="expired", skill_id=skill_id, version=candidate["version"])
+            self._advance_training_window(skill_id, "registry", "expired")
 
     def rollback(self, skill_id, reviewer):
         need(skill_id in ROLE_FOR_SKILL and reviewer, "Owner rollback required.")
@@ -592,6 +633,7 @@ class SkillRegistry:
                              fingerprint(approval), time.time()))
             self.receipt("skill_rolled_back", skill_id=skill_id, reviewer=reviewer,
                          restored=prior["version"], rolled_back=active["version"])
+            self._advance_training_window(skill_id, reviewer, "rolled_back")
         return self.active(skill_id)
 
     def reverify_active(self, skill_id):

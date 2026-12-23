@@ -222,11 +222,14 @@ class SkillRegistryTests(unittest.TestCase):
         self.assertEqual(evaluation["status"], "qualified_evidence_only")
         self.registry.close_candidate(candidate["digest"], "owner", "withdrawn")
         self.assertIsNone(self.registry.candidate(self.skill))
+        self.accept_cases(5, "train-replace")
         replacement = self.registry.propose(self.skill, {"notes": "replacement"})
         self.assertEqual(replacement["version"], 3)
         self.registry.close_candidate(replacement["digest"], "owner", "rejected")
+        self.accept_cases(5, "train-expire")
         expired = self.registry.propose(self.skill, {"notes": "expire-me"})
         self.registry.close_candidate(expired["digest"], "owner", "expired")
+        self.accept_cases(5, "train-after-expire")
         again = self.registry.propose(self.skill, {"notes": "after expire"})
         self.assertEqual(again["status"], "candidate")
 
@@ -263,6 +266,68 @@ class SkillRegistryTests(unittest.TestCase):
         candidate, _ = self.qualify()
         with self.assertRaisesRegex(SkillBlocked, "Investigation approval"):
             self.registry.promote(candidate["digest"], "bob")
+
+    def test_rejected_case_recovers_after_new_training_window(self):
+        self.accept_cases(5, "train")
+        rejected = self.registry.submit_case(self.skill, {"request": brief("train-rejected"), "n": 99})
+        self.registry.review_case(rejected, False, "owner")
+        with self.assertRaisesRegex(SkillBlocked, "rejected"):
+            self.registry.propose(self.skill, {"notes": "blocked"})
+        with self.assertRaisesRegex(SkillBlocked, "Owner training-window reset"):
+            self.registry.reset_training_window(self.skill, "")
+        floor = self.registry.reset_training_window(self.skill, "owner")
+        self.assertEqual(floor, rejected)
+        self.assertEqual(self.registry.training_floor(self.skill), rejected)
+        receipts = [row for row in self.registry.receipts(10) if row["event"] == "training_window_advanced"]
+        self.assertTrue(receipts)
+        self.assertIn("owner_reset", receipts[0]["details"])
+        with self.assertRaisesRegex(SkillBlocked, "empty"):
+            self.registry.propose(self.skill, {"notes": "no new cases"})
+        self.accept_cases(5, "fresh-train")
+        sneaky = self.registry.submit_case(self.skill, {"request": brief("fresh-rejected"), "n": 100})
+        self.registry.review_case(sneaky, False, "owner")
+        with self.assertRaisesRegex(SkillBlocked, "rejected"):
+            self.registry.propose(self.skill, {"notes": "still blocked"})
+        self.registry.reset_training_window(self.skill, "owner")
+        self.accept_cases(5, "clean-train")
+        candidate = self.registry.propose(self.skill, {"notes": "recovered"})
+        self.assertEqual(candidate["status"], "candidate")
+        stored = self.registry.db.execute(
+            "SELECT accepted, reviewed FROM skill_cases WHERE id=?", (rejected,)).fetchone()
+        self.assertEqual(stored["accepted"], 0)
+        self.assertIsNotNone(stored["reviewed"])
+
+    def test_rejected_holdout_recovers_after_candidate_close(self):
+        candidate = self.propose()
+        rejected = self.registry.submit_case(self.skill, {"request": brief("hold-rejected"), "n": 1})
+        self.registry.review_case(rejected, False, "owner")
+        self.accept_cases(3, "hold")
+        with self.assertRaisesRegex(SkillBlocked, "rejected"):
+            self.registry.evaluate(candidate["digest"])
+        self.registry.close_candidate(candidate["digest"], "owner", "withdrawn")
+        self.accept_cases(5, "after-close")
+        replacement = self.registry.propose(self.skill, {"notes": "after rejected holdout"})
+        self.assertEqual(replacement["status"], "candidate")
+        stored = self.registry.db.execute(
+            "SELECT accepted FROM skill_cases WHERE id=?", (rejected,)).fetchone()
+        self.assertEqual(stored["accepted"], 0)
+
+    def test_proposal_succeeds_after_more_than_max_lifetime_cases(self):
+        self.accept_cases(65, "lifetime")
+        with self.assertRaisesRegex(SkillBlocked, "cohort size"):
+            self.registry.propose(self.skill, {"notes": "too big"})
+        self.registry.reset_training_window(self.skill, "owner")
+        self.accept_cases(5, "next-cohort")
+        candidate = self.registry.propose(self.skill, {"notes": "after lifetime cap"})
+        self.assertEqual(candidate["status"], "candidate")
+        lifetime = self.registry.db.execute(
+            "SELECT count(*) FROM skill_cases WHERE skill_id=?", (self.skill,)).fetchone()[0]
+        self.assertGreater(lifetime, 64)
+
+    def test_open_candidate_blocks_training_window_reset(self):
+        self.propose()
+        with self.assertRaisesRegex(SkillBlocked, "open candidate"):
+            self.registry.reset_training_window(self.skill, "owner")
 
 
 if __name__ == "__main__":

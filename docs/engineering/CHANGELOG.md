@@ -4,7 +4,8 @@ Unreleased changes are not production releases. UTC timestamps are tied to Git c
 
 ## Unreleased — Studio skill registry and dogfood runner
 - Port INT-002 frozen learning cohorts and prospective holdout gates onto the Studio control plane.
-- Add a durable versioned skill registry with investigate/promote approvals, digest binding, and rollback.
+- Add a durable versioned skill registry with investigate/promote approvals, digest binding, rollback, and a receipted training-window lower bound so rejected or oversized lifetime cohorts can start a new window.
+- Reject sized Ollama cloud tags such as `gpt-oss:120b-cloud` in the local dogfood runner.
 - Reconcile the 15-role `studio-v2` Ollama polling runner without duplicating Engineering Studio role contracts.
 
 ## Unreleased — release governance

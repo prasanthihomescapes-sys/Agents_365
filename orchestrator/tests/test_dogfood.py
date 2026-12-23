@@ -390,7 +390,13 @@ class DogfoodRunnerTests(unittest.TestCase):
             require_local_model("qwen2.5:cloud")
         with self.assertRaisesRegex(ValueError, "Cloud or remote"):
             run_dogfood_once(REPO_ROOT, "/tmp/agents365-cloud-model", model="gpt-oss:cloud")
+        for tag in ("gpt-oss:120b-cloud", "qwen3-coder:480b-cloud", "deepseek-v3.1:671b-cloud"):
+            with self.assertRaisesRegex(ValueError, "Cloud or remote"):
+                require_local_model(tag)
+        with self.assertRaisesRegex(ValueError, "Cloud or remote"):
+            run_dogfood_once(REPO_ROOT, "/tmp/agents365-sized-cloud-model", model="gpt-oss:120b-cloud")
         self.assertEqual(require_local_model("qwen2.5:3b"), "qwen2.5:3b")
+        self.assertEqual(require_local_model("gpt-oss:120b"), "gpt-oss:120b")
         self.assertIn("Cloud or remote", CLOUD_MODEL_ERROR)
 
     def test_missing_ref_file_does_not_fall_back_to_working_tree(self):

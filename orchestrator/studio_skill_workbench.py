@@ -54,6 +54,16 @@ def render_skill_registry(_home=None):
             except (SkillBlocked, ValueError, sqlite3.Error) as exc:
                 st.error(str(exc))
 
+        st.markdown("**Start a new training cohort**")
+        st.caption("Advances the durable training-window lower bound past every case already recorded for this skill. Historical cases stay in the audit trail. Cases inside the new window still must be reviewed and accepted.")
+        reset_owner = st.text_input("Cohort reset owner", key="skill_reset_owner")
+        if st.button("Start new training cohort", key="skill_reset_window"):
+            try:
+                floor = registry.reset_training_window(selected, (reset_owner or "").strip())
+                st.success(f"Training window now starts after case {floor}.")
+            except (SkillBlocked, ValueError, sqlite3.Error) as exc:
+                st.error(str(exc))
+
         st.markdown("**Propose a candidate**")
         notes = st.text_area("Candidate notes", key="skill_candidate_notes")
         if st.button("Propose next version", key="skill_propose"):
