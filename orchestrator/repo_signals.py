@@ -8,6 +8,7 @@ from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from engineering_roles import CATALOG as STUDIO_CATALOG, DATA_TYPE as STUDIO_DATA_TYPE, ROLES as STUDIO_ROLES
+from local_model import require_local_model
 
 DEFAULT_MODEL = "qwen2.5:3b"
 MAX_TRANSCRIPT_CHARS = 24000
@@ -239,6 +240,7 @@ def _build_transcript(ref, commits, decisions, checkpoints, kbs, pr_summaries, a
 
 def build_domain_signals(repo_path, ref="HEAD", as_of=None, model=DEFAULT_MODEL, pr_summaries=None):
     """Inspect real repository artifacts and build valid payloads for all six agents."""
+    model = require_local_model(model)
     repo = Path(repo_path).resolve()
     as_of_date = date.fromisoformat(as_of) if as_of else datetime.now(timezone.utc).date()
     as_of_str = as_of_date.isoformat()

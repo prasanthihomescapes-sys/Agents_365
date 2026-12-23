@@ -9,6 +9,7 @@ from urllib.error import URLError
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 from langchain_core.output_parsers import JsonOutputParser
+from local_model import require_local_model
 
 SYSTEM = (
     "Extract only explicit meeting decisions, actions and unresolved questions. "
@@ -25,6 +26,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 def local_transport(prompt_value, model, schema):
+    model=require_local_model(model)
     messages=[{"role":"system" if m.type=="system" else "user","content":m.content}
               for m in prompt_value.to_messages()]
     payload={"model":model,"stream":False,"format":schema,"options":{"temperature":0},"messages":messages}
@@ -52,6 +54,7 @@ def build_chain(transport):
 
 def extract_items(transcript, feedback, schema, model, fixture=None):
     if fixture is None:
+        model=require_local_model(model)
         transport=lambda pv: local_transport(pv,model,schema)
     else:
         transport=lambda pv: json.dumps({"items":fixture})

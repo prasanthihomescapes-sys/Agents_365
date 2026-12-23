@@ -1,6 +1,7 @@
 """Versioned skill registry, two-step approval, digest binding, and rollback."""
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +9,7 @@ from unittest.mock import patch
 from engineering_roles import normalize
 from studio_eval_gate import COHORT_MODE
 from studio_skill_registry import (
-    DEFAULT_SKILLS, SKILL_IDS, SkillBlocked, SkillRegistry, active_skill, default_spec, spec_digest,
+    DEFAULT_SKILLS, SKILL_IDS, WINDOW, SkillBlocked, SkillRegistry, active_skill, default_spec, spec_digest,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -328,6 +329,25 @@ class SkillRegistryTests(unittest.TestCase):
         self.propose()
         with self.assertRaisesRegex(SkillBlocked, "open candidate"):
             self.registry.reset_training_window(self.skill, "owner")
+
+    def test_stale_candidate_auto_expires_and_allows_a_new_proposal(self):
+        candidate = self.propose()
+        stale_digest = candidate["digest"]
+        future = time.time() + WINDOW + 10
+        with patch("studio_skill_registry.time.time", return_value=future):
+            with self.assertRaisesRegex(SkillBlocked, "expired"):
+                self.registry.propose(self.skill, {"notes": "too soon after expiry"})
+            expired = self.registry.by_digest(stale_digest)
+            self.assertEqual(expired["status"], "expired")
+            self.assertIsNone(self.registry.candidate(self.skill))
+            receipts = [row for row in self.registry.receipts(10) if row["event"] == "candidate_closed"]
+            self.assertTrue(receipts)
+            self.assertIn("expired", receipts[0]["details"])
+            self.accept_cases(5, "after-auto-expire")
+            replacement = self.registry.propose(self.skill, {"notes": "after auto expire"})
+        self.assertEqual(replacement["status"], "candidate")
+        self.assertEqual(replacement["version"], 3)
+        self.assertEqual(self.registry.by_digest(stale_digest)["status"], "expired")
 
 
 if __name__ == "__main__":
