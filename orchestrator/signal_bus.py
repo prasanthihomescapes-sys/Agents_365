@@ -3,6 +3,7 @@ import json
 import time
 from core import Orchestrator, fingerprint, encode
 from domain_contracts import registry, SPECS
+from local_model import require_local_model
 from pathlib import Path
 
 class Client:
@@ -29,6 +30,8 @@ class Client:
             raise ValueError("Authorized domain, source and business occurrence required")
         o=self.domains[domain]
         if not o.registry.eligible(kind,payload):raise ValueError("Signal not allowed in this domain or edition")
+        if kind=="executive.meeting" and not payload.get("demo") and payload.get("model"):
+            require_local_model(payload["model"])
         if len(encode(payload).encode())>100000:raise ValueError("Signal too large")
         # Inputs are trusted owner-supplied records. Reject repeated business entity IDs.
         for value in payload.values():

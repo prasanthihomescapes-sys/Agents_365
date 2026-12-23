@@ -23,6 +23,7 @@ if str(_ORCH_DIR) not in sys.path:
     sys.path.insert(0, str(_ORCH_DIR))
 
 from core import Orchestrator, fingerprint  # noqa: E402
+from local_model import CLOUD_MODEL_ERROR, require_local_model  # noqa: E402
 from engineering_roles import (  # noqa: E402
     CATALOG as STUDIO_CATALOG,
     ROLES as STUDIO_ROLES,
@@ -40,7 +41,6 @@ from review_bundle import write_review_bundle  # noqa: E402
 from signal_bus import Client  # noqa: E402
 
 OLLAMA_UNAVAILABLE_ERROR = "Local Ollama is unavailable. Start Ollama and pull the selected model."
-CLOUD_MODEL_ERROR = "Cloud or remote Ollama model tags are not allowed. Use a local model tag."
 SIX_AGENTS = (
     "life-management",
     "personal-finance",
@@ -72,18 +72,6 @@ def ensure_outside_repo(path, repo_path):
     raise ValueError(
         f"State/report directory {resolved} must live outside repository working tree {repo_resolved}"
     )
-
-
-def require_local_model(model):
-    """Reject cloud-tagged or remote model identifiers so execution stays local."""
-    tag = (model or "").strip()
-    lowered = tag.lower()
-    if not tag or "://" in tag or "/" in tag or lowered.startswith("cloud"):
-        raise ValueError(CLOUD_MODEL_ERROR)
-    for part in lowered.split(":"):
-        if part == "cloud" or part.endswith("-cloud"):
-            raise ValueError(CLOUD_MODEL_ERROR)
-    return tag
 
 
 def check_ollama_loopback(timeout=2.0):

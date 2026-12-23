@@ -337,8 +337,8 @@ class SkillRegistry:
     def reset_training_window(self, skill_id, reviewer):
         """Owner-attributed start of a new training cohort after the current case watermark."""
         need(skill_id in ROLE_FOR_SKILL and reviewer, "Owner training-window reset required.")
+        self._commit_stale_candidate_expiry(skill_id)
         with self.tx():
-            self._expire_stale_candidate(skill_id)
             need(self.candidate(skill_id) is None, "Close the open candidate before starting a new training cohort.")
             return self._advance_training_window(skill_id, reviewer, "owner_reset")
 
@@ -368,8 +368,8 @@ class SkillRegistry:
     def propose(self, skill_id, spec):
         need(skill_id in ROLE_FOR_SKILL, "Unknown Studio skill.")
         need(isinstance(spec, dict), "Candidate spec must be an object.")
+        expired = self._commit_stale_candidate_expiry(skill_id)
         with self.tx():
-            self._expire_stale_candidate(skill_id)
             active = self.active(skill_id)
             need(active is not None, "Active skill version is missing.")
             need(self.candidate(skill_id) is None, "Skill already has a candidate.")
@@ -381,8 +381,13 @@ class SkillRegistry:
             expected["role"] = ROLE_FOR_SKILL[skill_id]
             digest = spec_digest(expected)
             train_after = self.training_floor(skill_id)
-            training = self._clean_cohort(
-                self._window_cases(skill_id, after=train_after), TRAIN_COUNT, "training cases")
+            try:
+                training = self._clean_cohort(
+                    self._window_cases(skill_id, after=train_after), TRAIN_COUNT, "training cases")
+            except SkillBlocked:
+                if expired:
+                    raise SkillBlocked("Candidate expired; submit a new training cohort.")
+                raise
             watermark = self.db.execute("SELECT coalesce(max(id),0) FROM skill_cases").fetchone()[0]
             now = int(time.time())
             plan = self._plan(skill_id, active, digest, training, watermark, now)
@@ -593,16 +598,23 @@ class SkillRegistry:
             self._advance_training_window(current["skill_id"], reviewer, status)
         return self.by_digest(digest)
 
+    def _commit_stale_candidate_expiry(self, skill_id):
+        """Expire a stale candidate in its own transaction so later failures cannot undo it."""
+        with self.tx():
+            return self._expire_stale_candidate(skill_id)
+
     def _expire_stale_candidate(self, skill_id):
         candidate = self.candidate(skill_id)
         if not candidate:
-            return
+            return False
         cohort = self.db.execute("SELECT * FROM skill_cohorts WHERE digest=?", (candidate["digest"],)).fetchone()
         if cohort and int(time.time()) >= int(cohort["frozen_at"]) + WINDOW:
             self.db.execute("UPDATE skill_versions SET status='expired' WHERE digest=?", (candidate["digest"],))
             self.receipt("candidate_closed", digest=candidate["digest"], reviewer="registry",
                          status="expired", skill_id=skill_id, version=candidate["version"])
             self._advance_training_window(skill_id, "registry", "expired")
+            return True
+        return False
 
     def rollback(self, skill_id, reviewer):
         need(skill_id in ROLE_FOR_SKILL and reviewer, "Owner rollback required.")

@@ -22,3 +22,5 @@ All dates UTC. Never rewrite historical entries; supersede with a new ADR. Owner
 | ADR-023 | 2026-12-23 | Freeze training and prospective holdout evidence; exact-content deduplication and current rule validation | AUD-07 / INT-002 Studio port | Candidate; no statistical or semantic independence claim |
 
 | ADR-024 | 2026-12-23 | Version Studio skills with two distinct human approvals bound to the candidate digest, plus atomic rollback | Human-gated RSI without paid model calls | Candidate; `@1` defaults remain until promotion |
+
+| ADR-025 | 2026-12-23 | Adopt the proprietary Prasyn Technologies license from PR #14 as the default for eligible new material | Owner decision so Studio can merge to `main` under the proprietary license while preserving historical CC0 grants | Adopted on `feature/engineering-studio-self-build`; visibility remains an owner action |

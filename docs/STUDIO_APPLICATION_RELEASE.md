@@ -35,6 +35,21 @@ review gates and the production gate decisions. Review pins come from the
 controller, not the staged candidate. The prototype does not provide
 cryptographic attestations from production systems.
 
+## Launch verification
+
+Studio launch on this branch does not use Maya or `MAYA_RUNBOOK.md`, and it
+does not make paid LLM API calls. Local execution is deterministic or
+loopback Ollama only. Cloud and remote Ollama model tags are rejected.
+
+Automatic CI gates for a candidate commit are the always-run meeting
+regression, the Agents365 release gate (`scripts/release_check.py` plus
+Studio Docker unit, 15-skill dogfood, and product-delivery checks), and the
+Studio isolated runner smoke on `feature/engineering-studio-self-build`.
+
+Live owner actions remain separate: an independent GitHub reviewer on
+`main`, Render deploy verification of the approved SHA, and a live local
+Ollama dogfood run on the owner machine.
+
 ## Production remains blocked
 
 An offline pass cannot fill live gates. For each exact application and

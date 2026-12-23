@@ -2,6 +2,11 @@
 
 Unreleased changes are not production releases. UTC timestamps are tied to Git commits or CI evidence.
 
+## Unreleased — Studio launch hardening
+- Adopt the proprietary Prasyn Technologies license from PR #14, preserving historical CC0 grants in `LICENSES/CC0-1.0.txt`.
+- Commit stale skill-candidate expiry in its own transaction so a later proposal failure cannot roll the expiry back.
+- Apply the local-only Ollama model guard at every model entry point, including Executive Operations, client publish, and the meeting CLI.
+
 ## Unreleased — Studio skill registry and dogfood runner
 - Port INT-002 frozen learning cohorts and prospective holdout gates onto the Studio control plane.
 - Add a durable versioned skill registry with investigate/promote approvals, digest binding, rollback, and a receipted training-window lower bound so rejected or oversized lifetime cohorts can start a new window.
